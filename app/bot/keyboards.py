@@ -586,3 +586,12 @@ def user_menu_reply() -> ReplyKeyboardMarkup:
         is_persistent=False,
         input_field_placeholder="Tugmadan foydalaning \U0001F447",
     )
+
+def tp_ratio_reply() -> ReplyKeyboardMarkup:
+    kb = [
+        [KeyboardButton(text="🎯 1:1.5"), KeyboardButton(text="🎯 1:2.0"), KeyboardButton(text="🎯 1:2.5")],
+        [KeyboardButton(text="🎯 1:3.0"), KeyboardButton(text="🎯 1:3.5 (Standart)"), KeyboardButton(text="🎯 1:4.0")],
+        [KeyboardButton(text="🎯 1:5.0"), KeyboardButton(text="✏️ Boshqa nisbat kiritish")],
+        [KeyboardButton(text="⬅️ Sozlamalarga qaytish")],
+    ]
+    return ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)

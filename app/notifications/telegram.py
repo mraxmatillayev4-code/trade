@@ -949,6 +949,24 @@ def format_result_simple(signal: Signal, pips: float | None = None) -> str:
 
 
 class TelegramNotifier:
+    _last_sent_hashes: dict[tuple[int, str], float] = {}
+    _sent_result_signals: set[int] = set()
+
+    @classmethod
+    def _is_duplicate(cls, chat_id: int, text: str, ttl_seconds: float = 6.0) -> bool:
+        import time, hashlib
+        h = hashlib.md5(text.strip().encode('utf-8')).hexdigest()
+        key = (int(chat_id), h)
+        now = time.monotonic()
+        expired = [k for k, t in cls._last_sent_hashes.items() if now - t > 30.0]
+        for k in expired:
+            cls._last_sent_hashes.pop(k, None)
+        last_t = cls._last_sent_hashes.get(key)
+        if last_t is not None and (now - last_t) < ttl_seconds:
+            return True
+        cls._last_sent_hashes[key] = now
+        return False
+
     def __init__(self, bot: Bot | None = None) -> None:
         self._bot = bot
         self._settings = get_settings()

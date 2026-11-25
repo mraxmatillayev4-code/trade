@@ -27,6 +27,7 @@ _LOTS = _lot_buttons()
 
 
 class SettingsState(StatesGroup):
+    tp_ratio = State()
     menu = State()
     mode = State()
     lot = State()        # v86: lot hajmi (risk foizidan keyin)

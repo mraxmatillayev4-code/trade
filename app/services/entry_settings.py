@@ -152,3 +152,16 @@ def text_summary(vals: dict | None = None) -> str:
         f"Kutish: <b>{int(v.get(K_WAIT, 30))} daqiqa</b> \u00B7 "
         f"Qarama-qarshi tomonga tanaffus: <b>{int(v.get(K_COOL, 15))} daqiqa</b>"
     )
+
+def clamp_tp_ratio(val: float | None, default: float = 3.5) -> float:
+    if val is None:
+        return default
+    try:
+        v = float(val)
+    except (TypeError, ValueError):
+        return default
+    return max(1.0, min(10.0, round(v, 2)))
+
+async def get_tp_ratio(db, default: float = 3.5) -> float:
+    val = await get_setting(db, K_TP_RATIO)
+    return clamp_tp_ratio(val, default=default)

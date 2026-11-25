@@ -83,6 +83,15 @@ def _is_runner(p) -> bool:
 
 
 class SignalTracker:
+    _signal_locks: dict[int, asyncio.Lock] = {}
+    _finished_signals: set[int] = set()
+
+    @classmethod
+    def _get_signal_lock(cls, signal_id: int) -> asyncio.Lock:
+        if signal_id not in cls._signal_locks:
+            cls._signal_locks[signal_id] = asyncio.Lock()
+        return cls._signal_locks[signal_id]
+
     def __init__(self, paper_engine: PaperEngine, settings: Settings) -> None:
         self._paper = paper_engine
         self._settings = settings
@@ -798,6 +807,13 @@ class SignalTracker:
     async def _finish_signal(self, session, signal, notifier, *,
                              exit_price: float, r_hint: float | None = None,
                              reason: str = "") -> None:
+        if signal.id in self._finished_signals:
+            logger.warning('[TRACKER] Signal #%s allaqachon yopilgan, takroriy finish o\'tkazib yuborildi', signal.id)
+            return
+        async with self._get_signal_lock(signal.id):
+            if signal.id in self._finished_signals:
+                return
+            self._finished_signals.add(signal.id)
         left = await self._paper.open_positions(session, signal_id=signal.id)
         if left:
             return
