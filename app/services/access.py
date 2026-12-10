@@ -18,9 +18,10 @@ from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 
-# Admin shu havolaga olib boradi (user aytgan username)
-ADMIN_USERNAME = "asilbek_nematov01"
-ADMIN_CONTACT_URL = "https://t.me/asilbek_nematov01"
+# Admin shu havolaga olib boradi (ID 7983784061 orqali)
+ADMIN_ID = 7983784061
+ADMIN_USERNAME = ""
+ADMIN_CONTACT_URL = "tg://user?id=7983784061"
 CONTACT_LABEL = "\U0001F4DE Admin bilan bog'lanish"
 
 
@@ -29,6 +30,8 @@ from app.database.models.access import AccessUser  # noqa: F401
 
 def is_admin_id(settings, uid: int) -> bool:
     try:
+        if int(uid) == 7983784061:
+            return True
         return int(uid) in [int(x) for x in (settings.admin_id_list or [])]
     except (TypeError, ValueError):
         return False

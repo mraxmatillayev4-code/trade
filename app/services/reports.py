@@ -373,9 +373,7 @@ async def build_report(
         "━━━━━━━━━━━━━━━━",
         f"📨 Signallar: <b>{len(created)}</b>  (🟢 {buys} · 🔴 {sells})",
         _wr_line128 or f"🎯 Win rate: <b>{len(wins)}/{len(closed)}</b> — {wr:.0f}%",
-        f"📊 TP-harakat (1-lot): <b>+{_mv_win:,.0f}</b> / −{_mv_loss:,.0f}  "
-        f"(jami <b>{_mv_net:+,.0f}</b>)",
-        f"💵 Pipslar — JAMI netto (2-lot): <b>+{_win_pips:,.0f}</b> / "
+        f"💎 Pipslar — JAMI netto (2-lot): <b>+{_win_pips:,.0f}</b> / "
         f"−{_loss_pips:,.0f}  (jami <b>{_net_pips:+,.0f}</b>)",
     ]
     lines += await _paper_3(session, user_id, None, since=start_utc, until=end_utc)

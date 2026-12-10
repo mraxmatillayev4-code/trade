@@ -176,17 +176,14 @@ def _mk(mode: str, low: float, high: float, note: str, ref: float,
 def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[bool, float]:
     """Narx zonaga kirdimi? (ok, bajarilish narxi).
 
-    v127 (USER): QATTIQ QOIDA — faqat narx zona ICHIDA bo'lganda True
-    (zona o'tib ketgan bo'lsa kirilmaydi).
-    v128 (USER, 28-okt): 2 SONLI ZONA = NA'DD O'RTASIDAN kirish!
-    Kirish fill narxi har doim zona O'RTASI (mid), zona chegarasi yoki
-    joriy narx emas. Trigger:
-      * BUY:  narx zona ichiga kirib O'RTAGA (mid) yetib qolsa -> fill = mid
-              (zona ichida lekin mid ga tegmagan bo'lsa — kutiladi)
-      * SELL: narx zona ichiga ko'tarilib O'RTAGA (mid) tegsa -> fill = mid
-    Bog'li narx zonadan uzaqda bo'lsa (ustida/ostida) — kirilmaydi
-    (v127 qoidasi saqlanadi). Bir-sonli nuqta-zona (lo == hi) uchun esa
-    kirish aynan shu nuqtadan bajariladi (eski qoida).
+    USER QOIDASI (v131): Kanal aytgan zonaning o'rtasidan emas!
+    Kanal aytgan zonaning ichiga narx kirishi bilan DARHOL kiriladi!
+    Kirish narxi — aynan o'sha zonaga kirgan narx (px).
+
+    v132 SPRED VA TOLERANTLIK BUFERI:
+    Oltinda spred (0.2-0.5$) yoki kanal kechikishi (0.5-1.0$) bo'lishi mumkin.
+    Shu sababli kichik bufer qo'shiladi (oltinda ~1.20$, kriptoda 0.1%, forexda 8 pip).
+    Bufer doirasida bo'lsa kutib o'tirmasdan DARHOL bozorga kiriladi!
     """
     d = _up(direction)
     px = _f(price)
@@ -195,20 +192,38 @@ def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[boo
         return False, 0.0
     if lo > hi:
         lo, hi = hi, lo
-    mid = round((lo + hi) / 2.0, 6)
-    # Bir nuqtali zona (masalan "now 4150") — aynan shu nuqtadan.
+
+    # Dinamik bufer (v132): Oltin (~3800): 2.80$ (28 pip) yoki zona kengligining 50% gacha.
+    # Telegram kechikishi (3-5s) va broker spredi sababli narx 1-2$ siljib ketishi
+    # odatiy holat. Bufer doirasida bo'lsa kutib o'tirmasdan DARHOL bozorga kiriladi!
+    if px > 1000:
+        buf = max(2.80, (hi - lo) * 0.50)
+    elif px > 50:
+        buf = max(0.50, (hi - lo) * 0.35)
+    else:
+        buf = max(0.0015, (hi - lo) * 0.35)
+
+    # Bir nuqtali zona (masalan "now 4150")
     if abs(hi - lo) < 1e-9:
-        if d == "BUY" and px <= lo:
-            return True, lo
-        if d == "SELL" and px >= hi:
-            return True, hi
+        if d == "BUY" and px <= lo + buf:
+            return True, px
+        if d == "SELL" and px >= hi - buf:
+            return True, px
         return False, 0.0
-    # v128: 2-sonli zona — faqat O'RTA (mid) narxda, va narx zonada.
-    if lo <= px <= hi:
-        if d == "BUY" and px <= mid:
-            return True, mid
-        if d == "SELL" and px >= mid:
-            return True, mid
+
+    # 2-sonli zona: Narx zona ichiga yoki bufer oralig'iga kirishi bilan darhol o'sha narxdan (px) kiriladi!
+    if d == "BUY":
+        # BUY uchun: zona yuqorisidan buf gacha yoki zona ichida bo'lsa DARHOL kirish.
+        if (lo - 1.5) <= px <= (hi + buf):
+            return True, px
+    elif d == "SELL":
+        # SELL uchun: zona yuqorisidan (qimmatroq sotish) buf gacha ruxsat.
+        # Lekin zona pastidan (lo) quvib sotmaslik uchun atigi 0.60$ (spred) gacha ruxsat!
+        if (lo - 0.60) <= px <= (hi + buf):
+            return True, px
+    else:
+        if (lo - 0.60) <= px <= (hi + buf):
+            return True, px
     return False, 0.0
 
 
@@ -511,7 +526,10 @@ def plan_lines(signal) -> list[str]:
         head = "\u2705 <b>KIRISH BAJARILDI</b>"
     elif st == "CANCELLED":
         head = "\u274C <b>KIRISH BO'LMADI</b>"
-    lines = [head, f"   Zona: <b>{lo:,.2f} \u2013 {hi:,.2f}</b> ({src})"]
+    if lo > 0 and hi > 0 and abs(hi - lo) > 1e-4:
+        lines = [head, f"   Zona: <b>{lo:,.2f} \u2013 {hi:,.2f}</b> ({src})"]
+    else:
+        lines = [head]
     if note:
         lines.append(f"   \U0001F9E0 {note}")
     if st == "WAIT":

@@ -134,65 +134,81 @@ class PaperEngine:
                     except Exception:  # noqa: BLE001
                         pass
                     continue
-                # v86: LOTNI FOYDALANUVCHI O'ZI BELGILAYDI (risk % olib tashlandi)
+                # v136: LOTLAR VA QISMLAR (PARTIAL TP + RUNNER)
                 from app.services import lot_settings as _LS
-                _per_lot = await _LS.get(session, uid)
-                _sz = _sizing.size_fixed(_per_lot, risk_distance, contract=_ctr)
-                qty = float(_sz["qty_oz"])
-                risk_amount = float(_sz["half_risk"]) * 2.0
-                if qty <= 0:
-                    continue
-                # v86: hajm qo'lda tanlanadi — savdo BLOKLANMAYDI, lekin
-                # risk balansdan katta bo'lsa adminга ogohlantirish yuboriladi.
+                _cfg_parts = await _LS.get_parts_config(session, uid)
+                _p1_c = int(_cfg_parts.get("p1_count", 2))
+                _p1_l = float(_cfg_parts.get("p1_lot", 0.01))
+                _p1_pips = float(_cfg_parts.get("p1_pips", 50.0))
+                _p2_c = int(_cfg_parts.get("p2_count", 2))
+                _p2_l = float(_cfg_parts.get("p2_lot", 0.01))
+
+                from app.engine.sizing import pip_size as _pip_size_fn
+                _pip_sz = _pip_size_fn(signal.symbol)
+                _is_buy = str(signal.direction or "").upper() == "BUY"
+                _p1_dist = _p1_pips * _pip_sz
+                _ent_val = float(signal.entry or 0.0)
+                _p1_target_px = round(_ent_val + _p1_dist, 2) if _is_buy else round(_ent_val - _p1_dist, 2)
+
+                _p1_oz = _p1_l * _ctr
+                _p2_oz = _p2_l * _ctr
+                _tot_risk_money = (_p1_c * _p1_oz + _p2_c * _p2_oz) * risk_distance
+
                 try:
-                    _r_total = float(_sz["risk_money"])
                     _bal = float(acc.balance or 0.0)
-                    if _bal > 0 and _r_total > _bal:
-                        _warn = (f"{_per_lot:,.2f} lot bilan SL urilsa "
-                                 f"{_r_total:,.2f}$ ketadi, hisob esa {_bal:,.2f}$")
+                    if _bal > 0 and _tot_risk_money > _bal:
+                        _warn = (f"Jami {_p1_c + _p2_c} lot bilan SL urilsa "
+                                 f"{_tot_risk_money:,.2f}$ ketadi, hisob esa {_bal:,.2f}$")
                         logger.warning("[PAPER] user %s #%s: %s",
                                        uid, signal.id, _warn)
                         _big.append((uid, _warn))
                 except Exception as exc:  # noqa: BLE001
                     logger.debug("[PAPER] risk ogohlantirish: %s", exc)
-                half_q = float(_sz["half_qty"])
-                half_r = float(_sz["half_risk"])
-                # v109 (YANGI USER QOIDASI): 2 LOT HAM OXIRGI TP da yopiladi —
-                # kanal aytgan eng oxirgi TP (≤5) yoki 1:3/1:4/1:5 ning oxirgisida.
+
                 from app.engine.risk import last_tp_of_signal as _LT109
                 _last_tp = (float(_LT109(signal) or 0.0)
                             or float(signal.tp1 or 0.0))
                 tp4 = _last_tp
                 tp5 = _last_tp
-                # v92: lot qaysi hisobga tegishli (KANAL / OZI) — shu ustun
-                # tufayli /Hisob va hisobotlar 3 ga bo'linib ko'rinadi.
+
                 try:
                     from app.services.paper_split import signal_bucket as _sb
                     _bucket = _sb(signal)
                 except Exception:  # noqa: BLE001
                     _bucket = "KANAL" if is_ch else "OZI"
+
                 common = dict(
                     user_id=uid, signal_id=signal.id,
                     symbol=signal.symbol, timeframe=signal.timeframe,
                     direction=signal.direction, status=PaperStatus.OPEN.value,
-                    entry=signal.entry, sl=signal.sl, tp1=signal.tp1,
-                    qty_total=half_q, qty_remaining=half_q, risk_amount=half_r,
+                    entry=signal.entry, sl=signal.sl, tp1=_p1_target_px,
                     realized_pnl=0.0, balance_before=acc.balance, bucket=_bucket,
                 )
-                # v109: Lot 1 — OXIRGI TP da yopiladi (stage 0..2; BE himoya saqlanadi)
-                session.add(PaperPosition(
-                    **common, tp2=_last_tp, tp3=_last_tp, stage=0,
-                ))
-                # v109: Lot 2 — OXIRGI TP da yopiladi (stage 10+)
-                session.add(PaperPosition(
-                    **common, tp2=_last_tp, tp3=_last_tp, stage=10,
-                ))
-                opened += 2
+
+                # 1-QISM: Qisman yopiladigan (_p1_c ta lot, stage=0)
+                for _idx in range(_p1_c):
+                    session.add(PaperPosition(
+                        **common,
+                        qty_total=_p1_oz, qty_remaining=_p1_oz,
+                        risk_amount=_p1_oz * risk_distance,
+                        tp2=_p1_target_px, tp3=_last_tp, stage=0,
+                    ))
+
+                # 2-QISM: Oxirgi TP gacha kutuvchi / Runner (_p2_c ta lot, stage=10)
+                for _idx in range(_p2_c):
+                    session.add(PaperPosition(
+                        **common,
+                        qty_total=_p2_oz, qty_remaining=_p2_oz,
+                        risk_amount=_p2_oz * risk_distance,
+                        tp2=_last_tp, tp3=_last_tp, stage=10,
+                    ))
+
+                _opened_this = _p1_c + _p2_c
+                opened += _opened_this
                 logger.info(
-                    "[PAPER] user %s 2 lot #%s hajm=%.2f+%.2f lot "
-                    "(SL urilsa %.2f$ / balans %.2f$)",
-                    uid, signal.id, half_q / _ctr, half_q / _ctr,
-                    risk_amount, float(acc.balance or 0.0))
+                    "[PAPER] user %s #%s: %d ta lot ochildi (1-qism %dx%.2f, 2-qism %dx%.2f, SL risk %.2f$)",
+                    uid, signal.id, _opened_this, _p1_c, _p1_l, _p2_c, _p2_l, _tot_risk_money
+                )
             except Exception as exc:  # noqa: BLE001
                 logger.error("[PAPER] user %s uchun bitim ochilmadi: %s", uid, exc)
         if _big:
@@ -260,6 +276,8 @@ class PaperEngine:
         for pos in lots:
             tag = "Lot1" if int(getattr(pos, "stage", 0) or 0) < 10 else "Lot2"
             tp_lot = _t1_125 if tag == "Lot1" else _t2_125
+            if tag == "Lot1" and float(getattr(pos, "tp1", 0.0) or 0.0) > 0:
+                tp_lot = float(pos.tp1)
             await brk.enqueue(
                 session, "OPEN", symbol=pos.symbol, side=pos.direction,
                 lot=round(float(pos.qty_total or 0) / 100.0, 2),

@@ -33,6 +33,86 @@ STATUS_UZ = {
 }
 
 
+def _signal_status_badge(s: Signal) -> tuple[str, str, float, str]:
+    """v131: Har bir signalning aniq holati (TP pip / SL pip / Aktiv / Kutilmoqda / Bekor).
+    Qaytaradi: (status_text, price_detail, pips_amount, 'TP' | 'SL' | 'OTHER')"""
+    from app.engine.sizing import pip_size
+    pip = float(pip_size(s.symbol) or 0.1)
+    entry_px = float(s.entry or 0.0)
+    close_px = float(s.close_price or 0.0)
+    sl_px = float(s.sl or 0.0)
+    tp1_px = float(s.tp1 or 0.0)
+    d_mult = 1.0 if (s.direction or "").upper() == "BUY" else -1.0
+    st = str(s.status or "").upper()
+    res = str(s.result or "").upper()
+    est = str(getattr(s, "entry_status", "") or "").upper()
+
+    # 1. Bekor qilingan / kirilmagan
+    if st in ("CANCELLED", "EXPIRED") or est == "CANCELLED":
+        elo = float(getattr(s, "entry_low", 0) or 0)
+        ehi = float(getattr(s, "entry_high", 0) or 0)
+        if elo > 0 and ehi > 0 and abs(ehi - elo) > 1e-4:
+            detail = f"📍 Zona: {fmt_price(min(elo, ehi))} – {fmt_price(max(elo, ehi))}"
+        else:
+            detail = f"📍 Mo'ljal: {fmt_price(entry_px)}"
+        return ("🚫 Holati: <b>KIRILMAGAN (Zona kelmadi / Bekor)</b>", detail, 0.0, "OTHER")
+
+    # 2. Hali kutilayotgan (WAIT)
+    if s.is_active and est == "WAIT":
+        elo = float(getattr(s, "entry_low", 0) or 0)
+        ehi = float(getattr(s, "entry_high", 0) or 0)
+        if elo > 0 and ehi > 0 and abs(ehi - elo) > 1e-4:
+            detail = f"📍 Zona: {fmt_price(min(elo, ehi))} – {fmt_price(max(elo, ehi))}"
+        else:
+            detail = f"📍 Kutilmoqda: {fmt_price(entry_px)}"
+        if sl_px > 0:
+            ref_e = ((elo + ehi) / 2.0) if (elo > 0 and ehi > 0 and abs(ehi - elo) > 1e-4) else entry_px
+            if ref_e > 0:
+                p_diff = abs(ref_e - sl_px) / pip * 2.0
+                detail += f" · Stop: {fmt_price(sl_px)} (-{round(p_diff)} pip · 2 lot)"
+        return ("⏳ Holati: <b>ZONA KUTILMOQDA</b> ⏱", detail, 0.0, "OTHER")
+
+    # 3. Yopilgan — TP tegdi
+    if st.startswith("TP") or res == "WIN":
+        pips = 0.0
+        if close_px > 0 and entry_px > 0:
+            pips = max(0.0, (close_px - entry_px) * d_mult / pip) * 2.0
+        elif tp1_px > 0 and entry_px > 0:
+            pips = abs(tp1_px - entry_px) / pip * 2.0
+        detail = f"📥 Kirish: {fmt_price(entry_px)}"
+        if close_px > 0:
+            detail += f" ➔ Chiqish: {fmt_price(close_px)}"
+        return (f"🎯 Holati: <b>TP TEGDI (+{round(pips)} pip · 2 lot)</b> ✅", detail, pips, "TP")
+
+    # 4. Yopilgan — SL urildi
+    if st == "SL_HIT" or res == "LOSS":
+        pips = 0.0
+        if close_px > 0 and entry_px > 0:
+            pips = max(0.0, (entry_px - close_px) * d_mult / pip) * 2.0
+        elif sl_px > 0 and entry_px > 0:
+            pips = abs(entry_px - sl_px) / pip * 2.0
+        detail = f"📥 Kirish: {fmt_price(entry_px)}"
+        if close_px > 0:
+            detail += f" ➔ Chiqish: {fmt_price(close_px)}"
+        return (f"🛑 Holati: <b>STOP LOSS (-{round(pips)} pip · 2 lot)</b> ❌", detail, pips, "SL")
+
+    # 5. Yopilgan — Zararsiz
+    if res == "BREAKEVEN":
+        detail = f"📥 Kirish: {fmt_price(entry_px)}"
+        if close_px > 0:
+            detail += f" ➔ Chiqish: {fmt_price(close_px)}"
+        return ("➖ Holati: <b>ZARARSIZ YOPILDI (0 pip)</b> 🔵", detail, 0.0, "OTHER")
+
+    # 6. Hali ochiq (FILLED va is_active)
+    if s.is_active:
+        detail = f"📥 Kirish: {fmt_price(entry_px)}"
+        if sl_px > 0:
+            detail += f" · Stop: {fmt_price(sl_px)}"
+        return ("⚡️ Holati: <b>AKTIV (Savdo davom etmoqda)</b> 🔄", detail, 0.0, "OTHER")
+
+    return (f"ℹ️ Holati: <b>{STATUS_UZ.get(st, st)}</b>", f"📥 Kirish: {fmt_price(entry_px)}", 0.0, "OTHER")
+
+
 async def _render_signals(filter_key: str) -> str:
     async with async_session_factory() as session:
         signals = await crud.get_recent_signals(
@@ -42,19 +122,52 @@ async def _render_signals(filter_key: str) -> str:
         )
     if not signals:
         return "🔥 <b>Signallar</b>\n━━━━━━━━━━━━━━━━\nHozircha signallar yo'q."
-    lines = ["🔥 <b>So'nggi signallar</b>", "━━━━━━━━━━━━━━━━"]
-    for s in signals:
-        icon = "🟢" if s.direction == "BUY" else "🔴"
+    lines = [
+        "🔥 <b>SO'NGGI SIGNALLAR RO'YXATI</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━━━",
+    ]
+    digits = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
+    total_tp_pips = 0.0
+    total_sl_pips = 0.0
+    tp_count = 0
+    sl_count = 0
+
+    for idx, s in enumerate(signals):
+        num_icon = digits[idx] if idx < len(digits) else f"{idx+1}."
+        d_icon = "🟢" if (s.direction or "").upper() == "BUY" else "🔴"
         pair = full_label(s.symbol)
-        r = (f" ({s.r_multiple:+.2f}R \u00B7 2 lot o'rtachasi)"
-             if s.r_multiple is not None else "")
-        lines.append(
-            f"{icon} <b>{pair}</b> {s.timeframe.upper()} • "
-            f"{s.score:.1f}/10 • {STATUS_UZ.get(s.status, s.status)}{r}\n"
-            f"   Kirish: {fmt_price(s.entry)} | "
-            f"{format_short(s.created_at)}"
-        )
-    return "\n".join(lines)
+        no = f" — №{s.signal_no}" if getattr(s, "signal_no", None) else ""
+
+        status_line, price_line, p_val, p_type = _signal_status_badge(s)
+        if p_type == "TP":
+            total_tp_pips += p_val
+            tp_count += 1
+        elif p_type == "SL":
+            total_sl_pips += p_val
+            sl_count += 1
+
+        ch_src = str(getattr(s, "source_channel", "") or "").strip()
+        ch_str = f" | 📡 {ch_src[:20]}" if ch_src else ""
+        time_str = format_short(s.created_at)
+
+        lines.append(f"{num_icon} {d_icon} <b>{pair} {s.direction}</b>{no}")
+        lines.append(f"   {status_line}")
+        lines.append(f"   {price_line}")
+        lines.append(f"   📅 {time_str}{ch_str}")
+        lines.append("")
+
+    # v131 (USER TALABI): Xabar oxirida jami TP, jami SL va sof foyda pipsi jamlanmasi
+    net_pips = total_tp_pips - total_sl_pips
+    sign_net = "+" if net_pips >= 0 else ""
+    icon_net = "🟢" if net_pips >= 0 else "🔴"
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━━━━━")
+    lines.append("📊 <b>NATIJA (so'nggi signallar jamlanmasi):</b>")
+    lines.append(f"• 🎯 Jami TP: <b>+{round(total_tp_pips)} pip</b> ({tp_count} ta yutuq)")
+    lines.append(f"• 🛑 Jami SL: <b>-{round(total_sl_pips)} pip</b> ({sl_count} ta stop)")
+    lines.append(f"• 💎 <b>SOF FOYDA:</b> <b>{sign_net}{round(net_pips)} pip</b> {icon_net}")
+
+    return "\n".join(lines).strip()
 
 
 @router.callback_query(F.data == "menu:signals")

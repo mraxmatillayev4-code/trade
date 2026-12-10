@@ -415,12 +415,15 @@ async def _park_unique(session, *, symbol: str, timeframe: str, direction: str) 
 
 
 async def flatten(session, *, symbol: str | None, price: float,
-                  loss: bool = False) -> int:
-    """Faqat admin 'tugatdik' — paper yopiladi. Yangi SIGNAL buni chaqirmaydi.
+                  loss: bool = False, profit: bool = False,
+                  text: str = "", channel: str | None = None) -> int:
+    """Faqat admin 'tugatdik' yoki natija posti — paper yopiladi / kutish bekor qilinadi.
 
-    v65: `loss=True` (kanal 'SL/zarar' deb yozgan natija posti) — bitim MAHALLIY
-    narxda emas, o'z STOP narxida yopiladi: minus stop lossgacha qancha bo'lsa,
-    o'shancha hisoblanadi (foydalanuvchi talabi).
+    v65: `loss=True` (kanal 'SL/zarar' deb yozgan natija posti)
+    v132: `profit=True` (kanal '+70 pips / TP hit' deb yozgan natija posti) —
+          kutayotgan signal BEKOR qilinadi (harakat o'tib ketgan),
+          ochiq bitimlar esa FOYDADA yopiladi.
+    v134: `channel` — KANAL IZOLYATSIYASI! Begona kanal boshqa kanalning signalini yopa olmaydi!
     """
     n = 0
     px = float(price or 0) or 0.0
@@ -431,6 +434,17 @@ async def flatten(session, *, symbol: str | None, price: float,
         logger.warning("[CH] flatten list: %s", exc)
         opens = []
     for old in opens:
+        # v134: KANAL IZOLYATSIYASI — begona kanal boshqa kanalning signalini yopa olmaydi!
+        if channel:
+            old_src = str(getattr(old, "source_channel", "") or "").lower()
+            ch_clean = str(channel).lower().replace("@", "").strip()
+            if old_src and ch_clean:
+                words = [w for w in ch_clean.replace("(", " ").replace(")", " ").replace("|", " ").split() if len(w) >= 3]
+                if not any(w in old_src for w in words):
+                    logger.info("[CH] flatten kanal izolyatsiyasi: signal #%s (%s) boshqa kanal (%s) xabari bilan yopilmaydi",
+                                old.id, old_src, channel)
+                    continue
+
         fill = px if px > 0 else float(old.entry or 0)
         r_pct = 0.0
         try:
@@ -438,6 +452,31 @@ async def flatten(session, *, symbol: str | None, price: float,
             r_pct = abs(float(old.sl or ent) - ent) / ent * 100.0 if ent else 0.0
         except Exception:  # noqa: BLE001
             r_pct = 0.0
+
+        # v132: Agar signal hali KUTILMOQDA (WAIT) rejimida bo'lsa:
+        if getattr(old, "entry_status", "") == "WAIT":
+            old.entry_status = "CANCELLED"
+            old.status = SignalStatus.CANCELLED.value
+            old.is_active = False
+            _reason = ("BEKOR: kanal foyda e'lon qildi" if profit
+                       else ("SL (kanal)" if loss else "BEKOR (kanal)"))
+            old.close_reason = f"{_reason} ({text.strip()[:30]})"
+            old.closed_at = datetime.now(timezone.utc)
+            await session.commit()
+            if _notifier is not None:
+                try:
+                    no = f"№{old.signal_no} " if getattr(old, "signal_no", None) else ""
+                    _txt_desc = text.strip()[:35]
+                    await _notifier.send_event(
+                        f"⚠️ <b>{no}{sm}</b> — <b>kirish bekor qilindi</b>:\n"
+                        f"   Kanal natija e'lon qildi (<i>{_txt_desc}</i>). "
+                        f"Harakat o'tib ketgani sababli kutish bekor qilindi."
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            n += 1
+            continue
+
         try:
             if _paper is not None:
                 for i, pos in enumerate(await _paper.open_positions(session, signal_id=old.id)):
@@ -450,7 +489,7 @@ async def flatten(session, *, symbol: str | None, price: float,
                         await _paper.apply_fill(
                             session, pos, use, portion=0.0, is_final=True,
                             exit_price_for_remaining=use, count_trade=(i == 0),
-                            reason=("SL (kanal)" if loss else "BEKOR (kanal)"),
+                            reason=("SL (kanal)" if loss else ("TP (kanal)" if profit else "BEKOR (kanal)")),
                         )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("[CH] paper yopish: %s", exc)
@@ -459,6 +498,12 @@ async def flatten(session, *, symbol: str | None, price: float,
                     session, old, status=SignalStatus.SL_HIT,
                     result="LOSS", r_multiple=-1.0, pnl_percent=-abs(r_pct),
                     close_price=fill, reason="SL (kanal)",
+                )
+            elif profit:
+                await crud.close_signal(
+                    session, old, status=SignalStatus.TP1_HIT,
+                    result="WIN", r_multiple=1.5, pnl_percent=abs(r_pct or 1.5),
+                    close_price=fill, reason=f"TP (kanal {text.strip()[:20]})",
                 )
             else:
                 await crud.close_signal(
@@ -471,28 +516,35 @@ async def flatten(session, *, symbol: str | None, price: float,
             logger.warning("[CH] flatten #%s: %s", old.id, exc)
             try:
                 old.is_active = False
-                old.status = SignalStatus.CANCELLED.value
+                old.status = (SignalStatus.SL_HIT.value if loss
+                              else (SignalStatus.TP1_HIT.value if profit
+                                    else SignalStatus.CANCELLED.value))
                 await session.commit()
                 n += 1
             except Exception:  # noqa: BLE001
                 await session.rollback()
-    # Unique index: ORM o'tkazib yuborgan qatorlar
-    try:
-        await session.execute(
-            update(Signal)
-            .where(Signal.symbol == sm, Signal.is_active.is_(True))
-            .values(
-                is_active=False,
-                status=(SignalStatus.SL_HIT.value if loss
-                        else SignalStatus.CANCELLED.value),
-                result=("LOSS" if loss else "CANCELLED"),
-                closed_at=datetime.now(timezone.utc),
-            )
-        )
-        await session.commit()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[CH] flatten update: %s", exc)
+
+    # v134: Faqat admin qo'lda yopganda (kanal ko'rsatilmaganda) qolganlarni tozalash
+    if not channel:
         try:
+            await session.execute(
+                update(Signal)
+                .where(Signal.symbol == sm, Signal.is_active.is_(True))
+                .values(
+                    is_active=False,
+                    status=(SignalStatus.SL_HIT.value if loss
+                            else SignalStatus.CANCELLED.value),
+                    result=("LOSS" if loss else "CANCELLED"),
+                    closed_at=datetime.now(timezone.utc),
+                )
+            )
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[CH] flatten update: %s", exc)
+            try:
+                await session.rollback()
+            except Exception:  # noqa: BLE001
+                pass
             await session.rollback()
         except Exception:  # noqa: BLE001
             pass
@@ -771,16 +823,28 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
             except Exception:  # noqa: BLE001
                 pass
             sm = (cur.symbol if cur else None) or "XAUUSDT"
+            from app.services.channel_parse import is_profit_message as _is_prof
             loss_post = is_loss_message(text or "")
-            n = await flatten(session, symbol=sm, price=_last_px(sm), loss=loss_post)
-            logger.info("[CH] yopish %s n=%d loss=%s", src, n, loss_post)
+            profit_post = _is_prof(text or "")
+            n = await flatten(session, symbol=sm, price=_last_px(sm),
+                              loss=loss_post, profit=profit_post, text=text or "",
+                              channel=src)
+            logger.info("[CH] yopish %s n=%d loss=%s profit=%s", src, n, loss_post, profit_post)
             await _diag(skey, src, "closed",
-                        "stop loss natijasi" if loss_post else "yopish xabari", text or "")
+                        "stop loss natijasi" if loss_post else ("foyda natijasi" if profit_post else "yopish xabari"), text or "")
             if n and _notifier is not None and loss_post:
                 try:
                     await _notifier.send_event(
                         f"\U0001F6D1 <b>{sm}</b> — kanal STOP deb yozdi: bitim "
                         "<b>stop narxida</b> yopildi (minus stop lossgacha hisoblandi)."
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+            elif n and _notifier is not None and profit_post:
+                try:
+                    await _notifier.send_event(
+                        f"\U0001F3AF <b>{sm}</b> — kanal foydani yopdi (<i>{(text or '').strip()[:35]}</i>): "
+                        "bitim <b>foydada</b> yopildi."
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -1425,29 +1489,34 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                                        signal.id, _lo95, _hi95, float(_ref95),
                                        _far124 * 100)
                         return "wait"
-                    # narx zona ichida/kichama — ZONADAN darhol kirish
+                    # narx zona ichida — ZONADAN darhol kirish
                     _hit126, _fill126 = EN.zone_hit(direction, _lo95, _hi95,
                                                     float(_ref95))
-                    # v128 FIX (BEK FXX & BUY NOW): Agar kanal "buy now" degan bo'lsa
-                    # va narx zonada yoki zonaning tepa chegarasiga juda yaqin bo'lsa (<= hi + 4.5$),
-                    # signal o'tkazib yuborilmaydi — darhol zona o'rtasidan ochiladi!
-                    _buy_now_hit = (direction == "BUY" and float(_ref95) <= (_hi95 + 4.5)
-                                    and float(_ref95) >= (_lo95 - 4.5))
-
-                    if (_hit126 and _fill126) or _buy_now_hit:
-                        fill_px = float(_fill126) if (_hit126 and _fill126) else _mid124
+                    if _hit126 and _fill126:
+                        fill_px = float(_fill126)
                         signal.entry_mode = "SIGNAL"
                         signal.entry_status = "FILLED"
                         signal.entry = fill_px
-                        signal.entry_low = signal.entry_high = fill_px
+                        signal.entry_low = _lo95
+                        signal.entry_high = _hi95
                         signal.entry_expires_at = None
                         signal.entry_note = (
                             f"(tez tik) kanal zona {_lo95:,.2f}–{_hi95:,.2f} — "
-                            f"narx zonada, zona o'rtasidan kirdi")[:96]
+                            f"narx zonaga kirdi, {fill_px:,.2f} dan ochildi")[:96]
+                        if str(getattr(signal, "entry_tps_src", "") or "").upper() != "CHANNEL":
+                            from app.services import entry_settings as _ES
+                            _cur_r = float(_ES.get_tp_ratio() or 2.5)
+                            _dist133 = abs(fill_px - float(signal.sl))
+                            _target_m = _dist133 * _cur_r
+                            if str(direction).upper() == "BUY":
+                                signal.tp1 = round(fill_px + _target_m, 2)
+                            else:
+                                signal.tp1 = round(fill_px - _target_m, 2)
+                            signal.tp2 = signal.tp3 = signal.tp1
                         await session.commit()
-                        logger.info("[CH] #%s v126 NOW: narx zonada, zonadan %.2f "
-                                    "(zona %.2f-%.2f)", signal.id, fill_px,
-                                    _lo95, _hi95)
+                        logger.info("[CH] #%s v126 NOW: narx zonaga kirdi, zonadan %.2f "
+                                    "(zona %.2f-%.2f, TP=%.2f)", signal.id, fill_px,
+                                    _lo95, _hi95, float(signal.tp1 or 0))
                         return "filled"
                     # narx zonadan tashqarida — zona QAYTGANDA kiriladi (tez
                     # tik, kun oxirigacha; hozirgi narxdan KIRILMAYDI).
@@ -1466,19 +1535,31 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                                 "kirilmaydi)", signal.id, _lo95, _hi95,
                                 float(_ref95))
                     return "wait"
-                _hit95, _fill95 = EN.zone_hit(direction, _lo95, _hi95, _ref95)
+                _hit95, _fill95 = EN.zone_hit(direction, _lo95, _hi95, float(_ref95))
                 if _hit95 and _fill95:
+                    fill_val = float(_fill95)
                     signal.entry_mode = "SIGNAL"
                     signal.entry_status = "FILLED"
-                    signal.entry = float(_fill95)
-                    signal.entry_low = signal.entry_high = float(_fill95)
+                    signal.entry = fill_val
+                    signal.entry_low = _lo95
+                    signal.entry_high = _hi95
                     signal.entry_expires_at = None
                     signal.entry_note = (
                         f"(tez tik) kanal zona {_lo95:,.2f}–{_hi95:,.2f} — "
-                        f"narx zonada, zona o'rtasidan kirdi")[:96]
+                        f"narx zonaga kirdi, {fill_val:,.2f} dan ochildi")[:96]
+                    if str(getattr(signal, "entry_tps_src", "") or "").upper() != "CHANNEL":
+                        from app.services import entry_settings as _ES
+                        _cur_r = float(_ES.get_tp_ratio() or 2.5)
+                        _dist133 = abs(fill_val - float(signal.sl))
+                        _target_m = _dist133 * _cur_r
+                        if str(direction).upper() == "BUY":
+                            signal.tp1 = round(fill_val + _target_m, 2)
+                        else:
+                            signal.tp1 = round(fill_val - _target_m, 2)
+                        signal.tp2 = signal.tp3 = signal.tp1
                     await session.commit()
-                    logger.info("[CH] #%s v116 ZONA: narx zonada, darhol %.2f",
-                                signal.id, _fill95)
+                    logger.info("[CH] #%s ZONA: narx zonaga kirdi, darhol %.2f (TP=%.2f)",
+                                signal.id, fill_val, float(signal.tp1 or 0))
                     return "filled"
                 # narx hali zonaga kelmadi — kutiladi (tez tik 2 s da tekshiradi)
                 signal.entry_mode = "SIGNAL"
@@ -1720,13 +1801,13 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
 
 async def _limit_blocked(session, settings,
                          direction: str | None = None) -> tuple[bool, int, int]:
-    """v62/v67: (bloklanganmi, ochiq soni, limit).
+    """v129 (USER QOIDASI): Bir vaqtda FAQAT 1 TA ochiq signalga ruxsat!
 
-    v67: chegara YO'NALISH bo'yicha — bir yo'nalishda maks. N ta faol signal.
-    Ya'ni 3 ta SELL ochiq bo'lsa, yangi SELL tashlanadi; BUY o'z hisobida.
+    Yo'nalishdan qat'iy nazar — jami faol signallar soni ko'pi bilan 1 ta.
+    Agar 1 ta signal ochiq bo'lsa, yangisi bloklanadi.
     """
-    limit_act = int(getattr(settings, "max_active_signals", 3) or 3)
-    n_act = await _active_signals_count(session, direction)
+    limit_act = 1
+    n_act = await _active_signals_count(session, None)
     return (n_act >= limit_act), n_act, limit_act
 
 
@@ -1893,13 +1974,18 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         return "bad_levels"
     levels_entry = float(_lv["entry"])
     levels_sl = float(_lv["sl"])
-    tps109: list[float] = [float(t) for t in _lv["tps"]]
-    last_tp109 = float(_lv["last_tp"])
-    _tps_src95 = str(_lv["tps_src"])            # "CHANNEL" | "R345"
-    # tp1..tp3 ustunlari (moslik uchun): ro'yxatni oxirgi TP bilan to'ldiramiz
-    tp1 = float(tps109[0])
-    tp2 = float(tps109[1]) if len(tps109) > 1 else last_tp109
-    tp3 = float(tps109[2]) if len(tps109) > 2 else last_tp109
+    # v131 (USER QOIDASI): Kanal rostdan ham to'g'ri TP aytganmi yoki yo'qmi aniq tekshirish
+    from app.engine.sizing import select_best_channel_tp as _SB_TP
+    _raw_tps = getattr(parsed, "tps", None) or ([getattr(parsed, "tp", None)] if getattr(parsed, "tp", None) else [])
+    _buy95 = direction.value == "BUY"
+    _clean_tps95 = [float(t) for t in _raw_tps if float(t or 0) > 0 and ((_buy95 and float(t) > levels_entry) or ((not _buy95) and float(t) < levels_entry))]
+    _tps_src95 = "CHANNEL" if _clean_tps95 else "R345"
+    # 1) TP aytilmagan bo'lsa — skalpingga mos real TP (oltinda 40-50 pip)
+    # 2) TP ko'p aytilgan bo'lsa — shu nisbatga eng yaqin TP tanlanadi
+    _best_tp = _SB_TP(direction.value, levels_entry, levels_sl, _raw_tps, symbol=symbol)
+    tp1 = tp2 = tp3 = float(_best_tp)
+    tps109 = [tp1]
+    last_tp109 = tp1
     risk = abs(levels_entry - levels_sl)
     zlo = getattr(parsed, "zone_low", None)
     zhi = getattr(parsed, "zone_high", None)
@@ -2007,22 +2093,22 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
     except Exception as exc:  # noqa: BLE001
         logger.warning("[CH] flip himoyasi: %s", exc)
 
-    # v62/v67: BIR YO'NALISHDA ko'pi bilan N ta faol signal. Ortiqchasi TASHLANADI
-    # (navbat yo'q — bittasi yopilgach ham eski signal qaytarilmaydi, faqat YANGI olinadi).
+    # v129 (USER QOIDASI): Bir vaqtda FAQAT 1 TA ochiq signalga ruxsat. Ortiqchasi TASHLANADI
+    # (bittasi yopilgachgina bot keyingi YANGI signalni oladi).
     try:
         _blocked, n_act, limit_act = await _limit_blocked(session, settings, direction.value)
         if _blocked:
             logger.warning(
-                "[CH] LIMIT %s %d/%d — yangi signal qabul qilinmadi: %s (%s)",
-                direction.value, n_act, limit_act, symbol, src)
+                "[CH] LIMIT %d/%d — yangi signal qabul qilinmadi (faqat 1 ta ochiq signal ruxsat): %s (%s)",
+                n_act, limit_act, symbol, src)
             try:
                 await _alert_once(
-                    "limit:" + str(direction.value), src,
-                    f"\u23F8 <b>Faol signal chegarasi</b> ({direction.value}): "
-                    f"{n_act}/{limit_act} ta ochiq.\n"
-                    f"Yangi {direction.value} signal tashlab yuborildi — {symbol} ({_esc(src)}).\n"
-                    "<i>Chegara yo'nalish bo'yicha: bir yo'nalishda 3 ta. "
-                    "Bittasi yopilgach bot keyingi YANGI signalni oladi.</i>"
+                    "limit:max_active_1", src,
+                    f"\u23F8 <b>Faol signal chegarasi</b>: "
+                    f"{n_act}/{limit_act} ta ochiq signal bor.\n"
+                    f"Yangi {direction.value} signal qabul qilinmadi — {symbol} ({_esc(src)}).\n"
+                    "<i>Qat'iy qoida: bir vaqtda faqat 1 ta ochiq signalga ruxsat beriladi. "
+                    "U yopilgach bot keyingi YANGI signalni oladi.</i>"
                 )
             except Exception:  # noqa: BLE001
                 pass
@@ -2055,9 +2141,13 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
             regime="", mtf_alignment="NONE", quality_mode="CHANNEL",
             entry=levels_entry, entry_low=entry_low, entry_high=entry_high,
             entry_tps_src=_tps_src95,
-            tps_extra=_dumps_json(tps109),
+            tps_extra=_dumps_json([tp1]),
             entry_skip="",
-            sl=levels_sl, tp1=tp1, tp2=tp2, tp3=tp3, atr_value=atr or 0.0,
+            sl=levels_sl,
+            tp1=tp1,
+            tp2=tp1,
+            tp3=tp1,
+            atr_value=atr or 0.0,
             explanation=explanation, checks_json=_dumps_json(checks),
             candle_open_time=datetime.now(timezone.utc),
         )

@@ -15,8 +15,26 @@ logger = get_logger(__name__)
 K_ENABLED = "entry_enabled"
 K_WAIT = "entry_wait_min"
 K_COOL = "entry_cool_min"
+K_TP_RATIO = "tp_ratio"
+
+DEFAULT_TP_RATIO: float = 3.5
+TP_RATIO_CHOICES: tuple[float, ...] = (1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0)
 
 _CACHE: dict = {}
+
+
+def clamp_tp_ratio(v) -> float:
+    try:
+        f = float(str(v).replace(",", ".").strip())
+        if 0.5 <= f <= 20.0:
+            return round(f, 2)
+    except (TypeError, ValueError):
+        pass
+    return DEFAULT_TP_RATIO
+
+
+def get_tp_ratio() -> float:
+    return float(cached().get(K_TP_RATIO, DEFAULT_TP_RATIO))
 
 
 def _cf(settings_key: str, default):
@@ -50,11 +68,12 @@ def clamp_cool(v) -> int:
 
 
 def defaults() -> dict:
-    # v124: standart kutish 60 daqiqa (1 soat)
+    # v124: standart kutish 60 daqiqa (1 soat), v130: TP nisbati 3.5
     return {
         K_ENABLED: bool(_cf("entry_enabled", True)),
         K_WAIT: clamp_wait(_cf("entry_wait_minutes", 60)),
         K_COOL: clamp_cool(_cf("entry_cooldown_minutes", 15)),
+        K_TP_RATIO: DEFAULT_TP_RATIO,
     }
 
 
@@ -102,6 +121,8 @@ async def load(session) -> dict:
                     logger.warning("[ENTRY-SET] v124 migratsiya: %s", _exc2)
         if K_COOL in got:
             out[K_COOL] = clamp_cool(got[K_COOL])
+        if K_TP_RATIO in got:
+            out[K_TP_RATIO] = clamp_tp_ratio(got[K_TP_RATIO])
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ENTRY-SET] o'qish: %s", exc)
     _CACHE.update(out)
@@ -117,6 +138,8 @@ async def save(session, **kw) -> dict:
         cur[K_WAIT] = clamp_wait(kw[K_WAIT])
     if K_COOL in kw:
         cur[K_COOL] = clamp_cool(kw[K_COOL])
+    if K_TP_RATIO in kw:
+        cur[K_TP_RATIO] = clamp_tp_ratio(kw[K_TP_RATIO])
     try:
         from sqlalchemy import select
 
@@ -127,6 +150,7 @@ async def save(session, **kw) -> dict:
             K_ENABLED: "1" if cur[K_ENABLED] else "0",
             K_WAIT: str(cur[K_WAIT]),
             K_COOL: str(cur[K_COOL]),
+            K_TP_RATIO: str(cur[K_TP_RATIO]),
         }
         for k, v in pairs.items():
             if k in have:
@@ -152,16 +176,3 @@ def text_summary(vals: dict | None = None) -> str:
         f"Kutish: <b>{int(v.get(K_WAIT, 30))} daqiqa</b> \u00B7 "
         f"Qarama-qarshi tomonga tanaffus: <b>{int(v.get(K_COOL, 15))} daqiqa</b>"
     )
-
-def clamp_tp_ratio(val: float | None, default: float = 3.5) -> float:
-    if val is None:
-        return default
-    try:
-        v = float(val)
-    except (TypeError, ValueError):
-        return default
-    return max(1.0, min(10.0, round(v, 2)))
-
-async def get_tp_ratio(db, default: float = 3.5) -> float:
-    val = await get_setting(db, K_TP_RATIO)
-    return clamp_tp_ratio(val, default=default)

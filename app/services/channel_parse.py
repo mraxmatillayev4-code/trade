@@ -289,13 +289,33 @@ _CLOSE_COND = re.compile(
     re.I,
 )
 
+# v132: Kanalning "+ 70 pips ✅", "70 Pips ❤️", "Full save", "TP Done" kabi natija xabarlari
+_PROFIT_NOW = re.compile(
+    r"(?:\+\s*\d{1,4}\s*(?:pips?|pip|punkt|point)\b|"
+    r"\b\d{1,4}\s*pips?\s*(?:✅|❤️|🔥|🎯|✔|full|save|done)|"
+    r"\b(?:full\s*save|all\s*tp|tp\s*done|tp\s*hit|target\s*hit|tp\s*olindi)\b|"
+    r"\b(?:running\s*\+\d+|profit\s*secured)\b|"
+    r"\b\+\s*\d{1,4}\s*(?:pip|pips)\s*✅)",
+    re.I,
+)
+
+
+def is_profit_message(text: str | None) -> bool:
+    """Kanal 'foyda / +70 pips / TP hit' deb yozgan natija posti (v132)."""
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    return bool(_PROFIT_NOW.search(raw))
+
 
 def is_close_message(text: str | None) -> bool:
-    """Kanal admini bitimni hozir yopdi / tugatdi. 'buzsa yopamiz' — shart, yopish emas."""
+    """Kanal admini bitimni hozir yopdi / tugatdi / natija e'lon qildi."""
     raw = _norm_uc(str(text or ""))
     if not raw.strip():
         return False
     if _CLOSE_NOW.search(raw):
+        return True
+    if _PROFIT_NOW.search(raw):
         return True
     if _YOPAMIZ.search(raw) and not _CLOSE_COND.search(raw):
         return True

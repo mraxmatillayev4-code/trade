@@ -283,8 +283,15 @@ def format_r_map(entry: float, sl: float, tp1: float, tp2: float, tp3: float,
             f"  ({sign}{p:.2f}%)"
         )
 
-    _lbl100 = {"CHANNEL": "kanal", "MARKET": "bozor ATR",
-               "DEFAULT": "standart"}.get(str(src or "").upper(), "kanal")
+    _s100 = str(src or "").upper()
+    if _s100 == "CHANNEL":
+        _lbl100 = "kanal"
+    elif _s100 == "MARKET":
+        _lbl100 = "bozor ATR"
+    elif _s100 == "DEFAULT":
+        _lbl100 = "standart"
+    else:
+        _lbl100 = "bot hisobladi"
 
     def std(n: int, name: str, price: float) -> tuple[str, str]:
         rv = r_multiple_for_price(d, entry, sl, price)

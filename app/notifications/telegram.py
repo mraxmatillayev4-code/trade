@@ -185,7 +185,7 @@ def _duration_text(start, end) -> str:
 
 _REASON_WORDS = {
     "SL": "STOP LOSS (−1R)",
-    "BE": "STOP (himoya — kirishda)",
+    "BE": "ZARARSIZGA SURILGAN STOP (BREAKEVEN 0.00$)",
     "TP1": "TP1 (+1R himoya)",
     "TP2": "TP2",
     "TP3": "TP3 (Lot 1 yopildi)",
@@ -193,7 +193,7 @@ _REASON_WORDS = {
     "TP5": "TP5 (Lot 2 momentum)",
     "VAQT TUGADI": "VAQT TUGADI (muddat tugadi)",
     "BEKOR": "BEKOR QILINDI",
-    "BREAKEVEN": "ZARARSIZ (breakeven)",
+    "BREAKEVEN": "ZARARSIZGA SURILGAN STOP (BREAKEVEN 0.00$)",
 }
 
 
@@ -357,7 +357,15 @@ def lot_reason_text(reason: str | None, r: float | None = None) -> str:
 
 
 def _reason_text(signal: Signal) -> str:
+    res = str(getattr(signal, "result", "") or "").upper()
     raw = str(getattr(signal, "close_reason", "") or "").strip()
+    r_val = float(getattr(signal, "r_multiple", 0.0) or 0.0)
+    if "1-QISM" in raw.upper() and "BREAKEVEN" in raw.upper():
+        return "1-QISM +50 PIP OLINDI, 2-QISM BREAKEVEN (0.00$)"
+    if "1-QISM" in raw.upper() and "TP" in raw.upper():
+        return "1-QISM +50 PIP OLINDI, 2-QISM TO'LIQ TP GA YETDI"
+    if res == "BREAKEVEN" or (raw.upper() in ("BE", "BREAKEVEN") and abs(r_val) <= 0.1) or (abs(r_val) < 0.05 and res not in ("WIN", "LOSS")):
+        return "ZARARSIZGA SURILGAN STOP (BREAKEVEN 0.00$)"
     if raw:
         return _REASON_WORDS.get(raw.upper(), raw)
     st = str(getattr(signal, "status", "") or "").upper()
@@ -426,6 +434,74 @@ def tps_of(signal: Signal) -> list[float]:
     return out
 
 
+def _format_tp_card_line(signal: Signal, tp_val: float | None, bold_label: bool = True) -> str:
+    """v131: Kanal aytgan TP bo'lsa '📡 (kanal TP)', bot hisoblagan bo'lsa '🤖 (bot hisobladi · 1:X)' chiqaradi.
+    Shuningdek TP masofasini (+X pip · 2 lot) ko'rsatadi."""
+    if not tp_val or float(tp_val or 0) <= 0:
+        return "🎯 <b>TP:</b> aytilmagan (kanal bo'yicha)" if bold_label else "🎯 TP: <b>aytilmagan</b>"
+
+    tp_val = float(tp_val)
+    src = str(getattr(signal, "entry_tps_src", "") or "").upper()
+    entry_val = float(getattr(signal, "entry", 0) or 0)
+    sl_val = float(getattr(signal, "sl", 0) or 0)
+    elo = float(getattr(signal, "entry_low", 0) or 0)
+    ehi = float(getattr(signal, "entry_high", 0) or 0)
+    ref_e = entry_val if entry_val > 0 else (((elo + ehi) / 2.0) if (elo > 0 and ehi > 0) else 0.0)
+
+    if src == "CHANNEL":
+        tag = " 📡 (kanal TP)"
+    else:
+        # v133: Haqiqiy R:R nisbatini aniq hisoblash (yolg'on 1:2.5 chiqmasin)
+        if ref_e > 0 and sl_val > 0 and tp_val > 0:
+            sl_dist = abs(ref_e - sl_val)
+            tp_dist = abs(tp_val - ref_e)
+            actual_rr = (tp_dist / sl_dist) if sl_dist > 0 else 1.0
+            tag = f" 🤖 (bot hisobladi · 1:{actual_rr:.1f})"
+        else:
+            tag = " 🤖 (bot hisobladi)"
+
+    pips_str = ""
+    try:
+        from app.engine.sizing import pip_size
+        pip = float(pip_size(getattr(signal, "symbol", "XAUUSD")) or 0.1)
+        if ref_e > 0 and tp_val > 0:
+            diff_pips = abs(tp_val - ref_e) / pip * 2.0  # 2 lot
+            pips_str = f" (+{round(diff_pips)} pip · 2 lot)"
+    except Exception:
+        pass
+
+    if bold_label:
+        return f"🎯 <b>TP:</b> {fmt_price(tp_val)}{pips_str}{tag}"
+    else:
+        return f"🎯 TP: <b>{fmt_price(tp_val)}</b>{pips_str}{tag}"
+
+
+def _format_sl_card_line(signal: Signal, bold_label: bool = True) -> str:
+    """v131: SL narxidan keyin risk masofasini (-X pip · 2 lot) ko'rsatadi."""
+    sl_val = float(getattr(signal, "sl", 0) or 0)
+    if sl_val <= 0:
+        return "🛑 <b>SL:</b> aytilmagan" if bold_label else "🛑 SL: <b>aytilmagan</b>"
+
+    pips_str = ""
+    try:
+        from app.engine.sizing import pip_size
+        pip = float(pip_size(getattr(signal, "symbol", "XAUUSD")) or 0.1)
+        entry_val = float(getattr(signal, "entry", 0) or 0)
+        elo = float(getattr(signal, "entry_low", 0) or 0)
+        ehi = float(getattr(signal, "entry_high", 0) or 0)
+        ref_e = ((elo + ehi) / 2.0) if (elo > 0 and ehi > 0 and abs(ehi - elo) > 1e-4) else entry_val
+        if ref_e > 0 and sl_val > 0:
+            diff_pips = abs(ref_e - sl_val) / pip * 2.0  # 2 lot
+            pips_str = f" (-{round(diff_pips)} pip · 2 lot)"
+    except Exception:
+        pass
+
+    if bold_label:
+        return f"🛑 <b>SL:</b> {fmt_price(sl_val)}{pips_str}"
+    else:
+        return f"🛑 SL: <b>{fmt_price(sl_val)}</b>{pips_str}"
+
+
 def format_signal_short(signal: Signal, balance: float | None = None,
                         risk_percent: float | None = None,
                         lot: float | None = None) -> str:
@@ -452,11 +528,32 @@ def format_signal_short(signal: Signal, balance: float | None = None,
     lines = [f"{emoji} <b>{signal.direction} SIGNALI</b>{no} — <b>{pair}</b>"]
     if _tag:
         lines.append(_tag)
-    lines.append(f"\u25B6\uFE0F <b>Kirish:</b> {fmt_price(float(signal.entry or 0))}")
-    # v110: kanal 6 tagacha TP yozishi mumkin — kartada ham 6 tagacha ko'rsatiladi
-    for _i, _t in enumerate(_tps[:6], 1):
-        lines.append(f"\U0001F3AF <b>TP{_i}:</b> {fmt_price(_t)}")
-    lines.append(f"\U0001F6D1 <b>SL:</b> {fmt_price(float(signal.sl or 0))}")
+    # v131 (USER QOIDASI): Zona bo'lsa va hali kutilayotgan bo'lsa — zona o'rtasi emas,
+    # "low – high (Zonaga kirishi bilan)" ko'rsatiladi. Kirgandan so'ng aniq kirgan narx ko'rinadi.
+    _is_wait = str(getattr(signal, "entry_status", "") or "").upper() == "WAIT"
+    _elo = float(getattr(signal, "entry_low", 0) or 0)
+    _ehi = float(getattr(signal, "entry_high", 0) or 0)
+    if _is_wait and _elo > 0 and _ehi > 0 and abs(_ehi - _elo) > 1e-4:
+        lines.append(f"\u25B6\uFE0F <b>Kirish:</b> {fmt_price(min(_elo, _ehi))} \u2013 {fmt_price(max(_elo, _ehi))} (Zonaga kirishi bilan)")
+    else:
+        lines.append(f"\u25B6\uFE0F <b>Kirish:</b> {fmt_price(float(signal.entry or 0))}")
+    # v129 (USER QOIDASI): Faqat kanal aytgan bitta TP yoziladi (TP1..TP5 yo'q).
+    _single_tp = None
+    for _t in _tps:
+        if float(_t or 0) > 0:
+            _single_tp = float(_t)
+            break
+    if not _single_tp:
+        for _v in (signal.tp1, getattr(signal, "tp", None)):
+            try:
+                _fv = float(_v or 0)
+                if _fv > 0:
+                    _single_tp = _fv
+                    break
+            except (TypeError, ValueError):
+                pass
+    lines.append(_format_tp_card_line(signal, _single_tp, bold_label=True))
+    lines.append(_format_sl_card_line(signal, bold_label=True))
     try:
         from app.engine import entry as _ENT
         _ep = _ENT.plan_lines(signal)
@@ -605,17 +702,30 @@ def format_result_short(signal: Signal, paper_rows: list | None = None) -> str:
         f"\U0001F4CC Sabab: <b>{_reason_text(signal)}</b>",
     ]
     if paper_rows:
-        money = 0.0
-        parts = []
         rows_sorted = sorted(paper_rows, key=lambda q: int(getattr(q, "stage", 0) or 0))
-        for pos in rows_sorted:
-            rr = float(getattr(pos, "r_multiple", 0) or 0)
-            pnl = float(getattr(pos, "realized_pnl", 0) or 0)
-            money += pnl
-            nm = "Lot2" if int(getattr(pos, "stage", 0) or 0) >= 10 else "Lot1"
-            parts.append(f"{nm} <b>{rr:+.2f}R</b> ({pnl:+,.2f}$)")
+        p1_rows = [p for p in rows_sorted if int(getattr(p, "stage", 0) or 0) < 10]
+        p2_rows = [p for p in rows_sorted if int(getattr(p, "stage", 0) or 0) >= 10]
+        if p1_rows and p2_rows and (len(p1_rows) > 1 or len(p2_rows) > 1):
+            p1_pnl = sum(float(getattr(p, "realized_pnl", 0) or 0) for p in p1_rows)
+            p2_pnl = sum(float(getattr(p, "realized_pnl", 0) or 0) for p in p2_rows)
+            p1_r = (sum(float(getattr(p, "r_multiple", 0) or 0) for p in p1_rows) / len(p1_rows)) if p1_rows else 0.0
+            p2_r = (sum(float(getattr(p, "r_multiple", 0) or 0) for p in p2_rows) / len(p2_rows)) if p2_rows else 0.0
+            money = p1_pnl + p2_pnl
+            parts = [
+                f"1-qism ({len(p1_rows)}x) <b>{p1_r:+.2f}R</b> ({p1_pnl:+,.2f}$)",
+                f"2-qism ({len(p2_rows)}x) <b>{p2_r:+.2f}R</b> ({p2_pnl:+,.2f}$)",
+            ]
+        else:
+            money = 0.0
+            parts = []
+            for pos in rows_sorted:
+                rr = float(getattr(pos, "r_multiple", 0) or 0)
+                pnl = float(getattr(pos, "realized_pnl", 0) or 0)
+                money += pnl
+                nm = "Lot2" if int(getattr(pos, "stage", 0) or 0) >= 10 else "Lot1"
+                parts.append(f"{nm} <b>{rr:+.2f}R</b> ({pnl:+,.2f}$)")
         lines.append("\u2696\uFE0F " + " \u00b7 ".join(parts))
-        ic = "\U0001F7E2" if money >= 0 else "\U0001F534"
+        ic = "\U0001F7E2" if money > 0.05 else ("\U0001F535" if abs(money) <= 0.05 else "\U0001F534")
         lines.append(f"\U0001F4B5 Jami: <b>{money:+,.2f}$</b> {ic} \u00b7 Jami R: "
                      f"<b>{r:+.2f}R</b>")
     else:
@@ -719,9 +829,14 @@ def format_result(signal: Signal, paper_rows: list | None = None) -> str:
             story.append(f"   Lot 2: <b>{v2:+.2f}R</b>  ({lot_reason_text(why2, v2)})")
         lot1_txt, lot2_txt = f"{v1:+.2f}R", (f"{v2:+.2f}R" if r2 is not None else "—")
     elif sl_hit and hit <= 0:
-        story.append("Narx <b>stop (−1R)</b> ga urildi. Ikkala lot zarar bilan yopildi.")
-        story.append("+1R himoyaga yetilmadi.")
-        lot1_txt, lot2_txt = "−1R (stop)", "−1R (stop)"
+        if be or abs(r) < 0.05:
+            story.append("Stop <b>zararsizga</b> (kirish narxiga) surilgan edi.")
+            story.append("Narx qaytib keldi: lotlar <b>0.00$ zararsiz</b> (breakeven) yopildi.")
+            lot1_txt, lot2_txt = "0R (zararsiz)", "0R (zararsiz)"
+        else:
+            story.append("Narx <b>stop (−1R)</b> ga urildi. Ikkala lot zarar bilan yopildi.")
+            story.append("+1R himoyaga yetilmadi.")
+            lot1_txt, lot2_txt = "−1R (stop)", "−1R (stop)"
     elif sl_hit and hit >= 1:
         story.append("+1R himoya olindi — stop kirishga ko‘chdi.")
         story.append("Keyin narx qaytdi: lotlar <b>zararsiz</b> (breakeven) yopildi.")
@@ -858,11 +973,27 @@ def format_signal_simple(signal: Signal) -> str:
     lines = [
         f"{icon} <b>{d} SIGNALI</b>{no} \u2014 <b>{sym}</b>",
         "",
-        f"\U0001F4B5 Kirish: <b>{fmt_price(float(signal.entry or 0.0))}</b>",
     ]
-    for _i, _t in enumerate(tps_of(signal)[:5], 1):
-        lines.append(f"\U0001F3AF TP{_i}: <b>{fmt_price(_t)}</b>")
-    lines.append(f"\U0001F6D1 SL: <b>{fmt_price(float(signal.sl or 0.0))}</b>")
+    _is_wait = str(getattr(signal, "entry_status", "") or "").upper() == "WAIT"
+    _elo = float(getattr(signal, "entry_low", 0) or 0)
+    _ehi = float(getattr(signal, "entry_high", 0) or 0)
+    if _is_wait and _elo > 0 and _ehi > 0 and abs(_ehi - _elo) > 1e-4:
+        lines.append(f"\U0001F4B5 Kirish: <b>{fmt_price(min(_elo, _ehi))} \u2013 {fmt_price(max(_elo, _ehi))} (Zonaga kirishi bilan)</b>")
+    else:
+        lines.append(f"\U0001F4B5 Kirish: <b>{fmt_price(float(signal.entry or 0.0))}</b>")
+    # v129 (USER QOIDASI): Faqat kanal aytgan bitta TP yoziladi (TP1..TP5 yo'q).
+    _simple_tp = None
+    for _t in tps_of(signal):
+        if float(_t or 0) > 0:
+            _simple_tp = float(_t)
+            break
+    if not _simple_tp and getattr(signal, "tp1", None):
+        try:
+            _simple_tp = float(signal.tp1 or 0)
+        except (TypeError, ValueError):
+            pass
+    lines.append(_format_tp_card_line(signal, _simple_tp, bold_label=False))
+    lines.append(_format_sl_card_line(signal, bold_label=False))
     return "\n".join(lines)
 
 
@@ -936,12 +1067,6 @@ def format_result_simple(signal: Signal, pips: float | None = None) -> str:
                 lines.append("\U0001F3AF " + " \u00b7 ".join(hits))
     except Exception:  # noqa: BLE001
         pass
-    # v128 (X5): IKKALA pips ko'rinishi — kanal konvensiyasi (1-lot TP-harakat)
-    # ham, bizning 2-lot JAMI netto ham alohida qatorlarda. Oldin faqat JAMI
-    # chiqar — kanal postlari bilan solishtirganda "pips mos kelmadi" edi.
-    if _move is not None:
-        mk1 = "\U0001F3AF" if _move >= 0 else "\U0001F4C9"
-        lines.append(f"{mk1} TP-harakat (1-lot o'lchovi): <b>{_move:+,.1f} pip</b>")
     if pips is not None:
         mark = "\U0001F4B0" if pips >= 0 else "\U0001F4C9"
         lines.append(f"{mark} Jami foyda — netto (2 lot): <b>{pips:+,.1f} pip</b>")
@@ -949,30 +1074,30 @@ def format_result_simple(signal: Signal, pips: float | None = None) -> str:
 
 
 class TelegramNotifier:
-    _last_sent_hashes: dict[tuple[int, str], float] = {}
-    _sent_result_signals: set[int] = set()
-
-    @classmethod
-    def _is_duplicate(cls, chat_id: int, text: str, ttl_seconds: float = 6.0) -> bool:
-        import time, hashlib
-        h = hashlib.md5(text.strip().encode('utf-8')).hexdigest()
-        key = (int(chat_id), h)
-        now = time.monotonic()
-        expired = [k for k, t in cls._last_sent_hashes.items() if now - t > 30.0]
-        for k in expired:
-            cls._last_sent_hashes.pop(k, None)
-        last_t = cls._last_sent_hashes.get(key)
-        if last_t is not None and (now - last_t) < ttl_seconds:
-            return True
-        cls._last_sent_hashes[key] = now
-        return False
-
     def __init__(self, bot: Bot | None = None) -> None:
         self._bot = bot
         self._settings = get_settings()
+        self._recent_sent: dict[str, float] = {}
+        self._sent_result_signals: set[int] = set()
 
     def bind_bot(self, bot: Bot) -> None:
         self._bot = bot
+
+    def _is_duplicate(self, chat_id: int | str, text: str, ttl_sec: float = 6.0) -> bool:
+        """v131: Oxirgi ttl_sec soniya ichida bir xil matn shu chatga ketgan bo'lsa bloklaydi."""
+        import hashlib
+        import time
+        now = time.time()
+        if len(self._recent_sent) > 500:
+            self._recent_sent = {k: v for k, v in self._recent_sent.items() if (now - v) < 60.0}
+        norm = " ".join((text or "").strip().split())
+        h = hashlib.md5(norm.encode("utf-8", errors="ignore")).hexdigest()
+        key = f"{chat_id}:{h}"
+        last = self._recent_sent.get(key)
+        if last is not None and (now - last) < ttl_sec:
+            return True
+        self._recent_sent[key] = now
+        return False
 
     # ---------- Qabul qiluvchilar ----------
     async def _recipients(self) -> list[int]:
@@ -997,8 +1122,24 @@ class TelegramNotifier:
         if self._bot is None:
             logger.warning("Bot yo'q — xabar yuborilmadi: %.60s", text[:60])
             return
-        targets = chat_ids if chat_ids is not None else await self._recipients()
+        raw_targets = chat_ids if chat_ids is not None else await self._recipients()
+        # v131 (HIMOYA): bitta ro'yxatda bir xil chat_id takrorlanmasligi shart
+        targets: list[int] = []
+        for c in raw_targets:
+            try:
+                cid = int(c)
+                if cid not in targets:
+                    targets.append(cid)
+            except (TypeError, ValueError):
+                continue
+
         for chat_id in targets:
+            # v131 (HIMOYA): oxirgi 6 soniya ichidagi bir xil dublikat xabarni bloklash
+            msg_check = caption if photo is not None else text
+            if self._is_duplicate(chat_id, msg_check):
+                logger.warning("[NOTIFY] Takroriy (dublikat) xabar bloklandi [chat=%s]: %.50s",
+                               chat_id, (msg_check or "")[:50])
+                continue
             try:
                 if photo is not None:
                     await self._bot.send_photo(
@@ -1120,6 +1261,13 @@ class TelegramNotifier:
                     signal.id, signal.symbol, len(admins), len(wl), len(trial))
 
     async def send_result(self, signal: Signal) -> None:
+        sig_id = int(getattr(signal, "id", 0) or 0)
+        if sig_id and sig_id in self._sent_result_signals:
+            logger.warning("[NOTIFY] Signal #%s natija kartasi allaqachon yuborilgan, dublikat bloklandi!", sig_id)
+            return
+        if sig_id:
+            self._sent_result_signals.add(sig_id)
+
         from sqlalchemy import select
         from app.bot.keyboards import collapse_kb
         from app.database.models.paper import PaperPosition

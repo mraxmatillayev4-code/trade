@@ -1059,11 +1059,12 @@ async def ask_add(message: Message, state) -> None:
     _ch_flow.add(message.from_user.id)
     await state.set_state(ChannelState.awaiting_add)
     await message.answer(
-        "➕ Kanal qo'shish:\n"
+        "➕ Kanal yoki guruh qo'shish:\n"
         "• <code>@kanal_nomi</code> yuboring\n"
         "• yoki <code>t.me/kanal_nomi</code>\n"
+        "• yoki <b>MAXFIY KANAL / GURUH ID</b> sini yuboring: masalan <code>-1004357689041</code>\n"
         "• yoki kanaldan bitta xabarni shu yerga <b>forward</b> qiling\n\n"
-        "Botni kanalga qo'shish shart emas.\nBekor: ⬅️ Orqaga.",
+        "Botni kanalga qo'shish shart emas (userbot o'qiydi).\nBekor: ⬅️ Orqaga.",
         parse_mode="HTML",
         reply_markup=kb.channels_reply(True),
     )
@@ -1145,14 +1146,41 @@ async def do_add(message: Message, state) -> None:
         title = getattr(chat, "title", None) or ""
         kind = "public" if username else "private"
     else:
-        username = _extract_username(message.text or "")
-        if not username:
-            await message.answer(
-                "⚠️ Tushunmadim. @username yuboring yoki xabarni forward qiling.",
-                reply_markup=kb.channels_reply(True),
-            )
-            return
-        kind = "public"
+        import re as _re
+        raw_text = (message.text or "").strip()
+        # v130 (USER TALABI): Maxfiy kanallar va guruhlarni ID si orqali ulash
+        # Masalan: -1004357689041, ID: -1004357689041, t.me/c/4357689041/12 yoki 4357689041
+        c_link = _re.search(r"t\.me/c/(\d+)", raw_text)
+        id_match = _re.search(r"(-?100\d{8,14}|-\d{8,14}|\b\d{9,14}\b)", raw_text)
+        if c_link:
+            chat_id = -int(f"100{c_link.group(1)}")
+            username = None
+            title = f"Maxfiy kanal ({chat_id})"
+            kind = "private"
+        elif id_match:
+            raw_id = id_match.group(1)
+            if raw_id.startswith("-100"):
+                parsed_id = int(raw_id)
+            elif raw_id.startswith("-"):
+                parsed_id = -int(f"100{raw_id[1:]}")
+            elif raw_id.startswith("100"):
+                parsed_id = -int(raw_id)
+            else:
+                parsed_id = -int(f"100{raw_id}")
+            chat_id = parsed_id
+            username = None
+            title = f"Maxfiy kanal ({chat_id})"
+            kind = "private"
+        else:
+            username = _extract_username(raw_text)
+            if not username:
+                await message.answer(
+                    "⚠️ Tushunmadim. @username yuboring, xabarni forward qiling yoki "
+                    "maxfiy kanal ID sini yuboring (masalan: <code>-1004357689041</code>).",
+                    reply_markup=kb.channels_reply(True),
+                )
+                return
+            kind = "public"
     if message.from_user:
         _ch_flow.discard(message.from_user.id)
     async with async_session_factory() as session:

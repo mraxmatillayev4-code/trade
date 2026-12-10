@@ -51,16 +51,15 @@ def main_menu_reply(user_id: int | None = None) -> ReplyKeyboardMarkup:
     kb = ReplyKeyboardBuilder()
     kb.row(
         KeyboardButton(text="🔥 Signallar"),
-        KeyboardButton(text="📊 Bozor"),
+        KeyboardButton(text="📈 Statistika"),
     )
     kb.row(
-        KeyboardButton(text="📈 Statistika"),
         KeyboardButton(text="🗓 Hisobotlar"),
+        KeyboardButton(text="💼 Hisob (paper)"),
     )
     kb.row(
         KeyboardButton(text="🔎 Jonli kuzatuv"),
         KeyboardButton(text="\U0001F3AF Sniper (oltin)"),
-        KeyboardButton(text="💼 Hisob (paper)"),
     )
     kb.row(
         KeyboardButton(text="🤖 Avto-trade: yoqish/o'chirish"),
@@ -147,7 +146,7 @@ def reports_reply() -> ReplyKeyboardMarkup:
 def settings_reply(us, risk: float | None = None) -> ReplyKeyboardMarkup:
     """Sozlamalar bo'limi — oddiy pastki tugmalar (lot, rejim, filtrlar + orqaga).
 
-    v86: `risk` argumenti endi **LOT hajmini** bildiradi (foiz olib tashlandi).
+    v136: `Lotlar va Qismlar` (1-qism qisman yopish, 2-qism TP runner).
     """
     strong = "✅" if (us and us.strong_only) else "⬜"
     buy = "✅" if (us is None or us.notify_buy) else "⬜"
@@ -155,17 +154,18 @@ def settings_reply(us, risk: float | None = None) -> ReplyKeyboardMarkup:
     mode = us.quality_mode if us else "BALANCED"
     try:
         from app.services import lot_settings as _LS
-        _d = _LS.default_lot()
+        _cfg = _LS.cached_parts_config()
+        _tot_lots = _cfg["p1_count"] + _cfg["p2_count"]
     except Exception:  # noqa: BLE001
-        _d = 0.01
-    _rv = risk if risk is not None else (
-        getattr(us, "lot_size", None) if us is not None else None)
-    try:
-        _lv = _LS.clean(_rv) if _rv else _d
-    except Exception:  # noqa: BLE001
-        _lv = _d
+        _tot_lots = 4
     kb = ReplyKeyboardBuilder()
-    kb.row(KeyboardButton(text=f"\U0001F4E6 Lot {_lv:,.2f}"), KeyboardButton(text=f"🎚 Rejim: {mode}"))
+    try:
+        from app.services import entry_settings as _ES
+        _tp_r = float(_ES.get_tp_ratio() or 3.5)
+    except Exception:  # noqa: BLE001
+        _tp_r = 3.5
+    kb.row(KeyboardButton(text=f"📦 Lotlar va Qismlar ({_tot_lots} lot)"), KeyboardButton(text=f"🎚 Rejim: {mode}"))
+    kb.row(KeyboardButton(text=f"🎯 TP nisbati (1:{_tp_r:.1f})"))
     kb.row(KeyboardButton(text=f"{strong} Faqat kuchli signallar"))
     kb.row(
         KeyboardButton(text=f"{buy} BUY xabarlari"),
@@ -177,6 +177,77 @@ def settings_reply(us, risk: float | None = None) -> ReplyKeyboardMarkup:
         one_time_keyboard=False,
         is_persistent=False,
         input_field_placeholder="Sozlamani tanlang 👇",
+    )
+
+
+def lot_parts_reply(cfg: dict | None = None) -> ReplyKeyboardMarkup:
+    """v136: Lotlar va qismlar asosiy boshqaruv menyusi."""
+    try:
+        from app.services import lot_settings as _LS
+        c = cfg or _LS.cached_parts_config()
+    except Exception:  # noqa: BLE001
+        c = {"p1_count": 2, "p1_lot": 0.01, "p1_pips": 50.0, "p2_count": 2, "p2_lot": 0.01, "be_enabled": True}
+
+    be_txt = "✅ YOQILGAN" if c.get("be_enabled", True) else "⬜ O'CHIQ"
+    kb = ReplyKeyboardBuilder()
+    kb.row(
+        KeyboardButton(text=f"🔢 1-qism soni: {c['p1_count']} ta"),
+        KeyboardButton(text=f"📦 1-qism hajmi: {c['p1_lot']:,.2f} lot"),
+    )
+    kb.row(KeyboardButton(text=f"📏 1-qism masofasi: +{c['p1_pips']:,.0f} pip"))
+    kb.row(
+        KeyboardButton(text=f"🔢 2-qism soni: {c['p2_count']} ta"),
+        KeyboardButton(text=f"📦 2-qism hajmi: {c['p2_lot']:,.2f} lot"),
+    )
+    kb.row(KeyboardButton(text=f"🛡 Breakeven: {be_txt}"))
+    kb.row(KeyboardButton(text="⬅️ Orqaga"))
+    return kb.as_markup(
+        resize_keyboard=True,
+        one_time_keyboard=False,
+        is_persistent=False,
+        input_field_placeholder="O'zgartirish uchun bo'limni tanlang 👇",
+    )
+
+
+def part_count_reply() -> ReplyKeyboardMarkup:
+    """Lotlar soni (1 ta .. 5 ta)."""
+    kb = ReplyKeyboardBuilder()
+    kb.row(KeyboardButton(text="1 ta"), KeyboardButton(text="2 ta"), KeyboardButton(text="3 ta"))
+    kb.row(KeyboardButton(text="4 ta"), KeyboardButton(text="5 ta"))
+    kb.row(KeyboardButton(text="⬅️ Orqaga"))
+    return kb.as_markup(
+        resize_keyboard=True,
+        one_time_keyboard=False,
+        is_persistent=False,
+        input_field_placeholder="Lot sonini tanlang yoki yozing 👇",
+    )
+
+
+def part_lot_reply() -> ReplyKeyboardMarkup:
+    """Lot hajmi (0.01 .. 1.00)."""
+    kb = ReplyKeyboardBuilder()
+    kb.row(KeyboardButton(text="0.01 lot"), KeyboardButton(text="0.02 lot"), KeyboardButton(text="0.03 lot"), KeyboardButton(text="0.05 lot"))
+    kb.row(KeyboardButton(text="0.10 lot"), KeyboardButton(text="0.20 lot"), KeyboardButton(text="0.50 lot"), KeyboardButton(text="1.00 lot"))
+    kb.row(KeyboardButton(text="⬅️ Orqaga"))
+    return kb.as_markup(
+        resize_keyboard=True,
+        one_time_keyboard=False,
+        is_persistent=False,
+        input_field_placeholder="Lot hajmini tanlang yoki yozing 👇",
+    )
+
+
+def part_pips_reply() -> ReplyKeyboardMarkup:
+    """1-qism yopilish pip masofasi (+20 .. +100)."""
+    kb = ReplyKeyboardBuilder()
+    kb.row(KeyboardButton(text="+20 pip"), KeyboardButton(text="+30 pip"), KeyboardButton(text="+40 pip"))
+    kb.row(KeyboardButton(text="+50 pip"), KeyboardButton(text="+70 pip"), KeyboardButton(text="+100 pip"))
+    kb.row(KeyboardButton(text="⬅️ Orqaga"))
+    return kb.as_markup(
+        resize_keyboard=True,
+        one_time_keyboard=False,
+        is_persistent=False,
+        input_field_placeholder="Masofani tanlang yoki raqam yozing 👇",
     )
 
 
@@ -227,6 +298,25 @@ def risk_reply(per_lot: float | None = None) -> ReplyKeyboardMarkup:
         one_time_keyboard=False,
         is_persistent=False,
         input_field_placeholder=f"Lot hajmi (hozir {cur:,.2f}) 👇",
+    )
+
+
+def tp_ratio_reply(cur_ratio: float = 3.5) -> ReplyKeyboardMarkup:
+    """v130: TP nisbati (1:1.5 ... 1:5.0) tanlash pastki klaviaturasi."""
+    kb = ReplyKeyboardBuilder()
+    ratios = [1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0]
+    btns = []
+    for r in ratios:
+        prefix = "✅ " if abs(r - cur_ratio) < 1e-4 else "🎯 "
+        btns.append(KeyboardButton(text=f"{prefix}1:{r:.1f}"))
+    kb.row(btns[0], btns[1], btns[2])
+    kb.row(btns[3], btns[4], btns[5], btns[6])
+    kb.row(KeyboardButton(text="⬅️ Orqaga"))
+    return kb.as_markup(
+        resize_keyboard=True,
+        one_time_keyboard=False,
+        is_persistent=False,
+        input_field_placeholder=f"TP nisbati (hozir 1:{cur_ratio:.1f}) 👇",
     )
 
 
@@ -286,15 +376,14 @@ def menu_controls_kb() -> InlineKeyboardMarkup:
 def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="🔥 Signallar", callback_data="menu:signals")
-    kb.button(text="📊 Bozor", callback_data="menu:market")
-    kb.button(text="📚 Strategiyalar", callback_data="menu:strategies")
     kb.button(text="📈 Statistika", callback_data="menu:stats")
+    kb.button(text="📚 Strategiyalar", callback_data="menu:strategies")
     kb.button(text="🧪 Backtest", callback_data="menu:backtest")
     kb.button(text="💼 Paper Trading", callback_data="menu:paper")
     kb.button(text="🗓 Hisobotlar", callback_data="menu:reports")
     kb.button(text="⚙️ Sozlamalar", callback_data="menu:settings")
     kb.button(text="ℹ️ Ma'lumot", callback_data="menu:about")
-    kb.adjust(3, 2, 2, 2)  # v114: yakka tugma qolmadi — barcha qatorlar juft
+    kb.adjust(2, 2, 2, 2)
     return kb.as_markup()
 
 
@@ -586,12 +675,3 @@ def user_menu_reply() -> ReplyKeyboardMarkup:
         is_persistent=False,
         input_field_placeholder="Tugmadan foydalaning \U0001F447",
     )
-
-def tp_ratio_reply() -> ReplyKeyboardMarkup:
-    kb = [
-        [KeyboardButton(text="🎯 1:1.5"), KeyboardButton(text="🎯 1:2.0"), KeyboardButton(text="🎯 1:2.5")],
-        [KeyboardButton(text="🎯 1:3.0"), KeyboardButton(text="🎯 1:3.5 (Standart)"), KeyboardButton(text="🎯 1:4.0")],
-        [KeyboardButton(text="🎯 1:5.0"), KeyboardButton(text="✏️ Boshqa nisbat kiritish")],
-        [KeyboardButton(text="⬅️ Sozlamalarga qaytish")],
-    ]
-    return ReplyKeyboardMarkup(keyboard=kb, resize_keyboard=True)

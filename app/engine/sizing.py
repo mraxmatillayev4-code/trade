@@ -361,10 +361,11 @@ def resanitize_levels(direction: str, entry: float, sl: float,
     # larni ko'rsatsa, ijro ham AYNAN shu darajalarda.
     # TP umuman yo'q (BARE'h yoki buzilgan) bo'lsagina — 1:3/1:4/1:5 hisob.
     if t1 <= 0 or src == "BARE":
+        from app.services import entry_settings as _ES
+        _r_resan = float(_ES.get_tp_ratio() or 2.5)
         dist = abs(e - s)
-        t1 = (e + 3.0 * dist) if buy else (e - 3.0 * dist)
-        t2 = (e + 4.0 * dist) if buy else (e - 4.0 * dist)
-        t3 = (e + 5.0 * dist) if buy else (e - 5.0 * dist)
+        t1 = (e + _r_resan * dist) if buy else (e - _r_resan * dist)
+        t2 = t3 = t1
         return {"ok": True, "why": "", "sl": s, "tp1": t1, "tp2": t2, "tp3": t3,
                 "tps_src": "R345"}
     # TP lar bor — faqat zaxira to'ldirish (yo'q/buzilganlarini YAQIN daraja
@@ -389,6 +390,39 @@ def resanitize_levels(direction: str, entry: float, sl: float,
 #   * TP umuman aytilmagan bo'lsa — SL masofasiga nisbatan 1:3 / 1:4 / 1:5
 #     nisbatda 3 ta TP hisoblanadi (2 lot 5R da yopiladi).
 TP_R_RATIOS: tuple[float, float, float] = (3.0, 4.0, 5.0)
+
+
+def select_best_channel_tp(direction: str, entry: float, sl: float,
+                           tps: list[float] | None,
+                           target_ratio: float | None = None,
+                           symbol: str = "XAUUSD") -> float:
+    """v130/v132 (USER QOIDASI):
+    1) TP aytilmagan bo'lsa — skalpingga mos real TP (oltinda 40-50 pip yoki 1.25R).
+       Chunki kanallar TP yozmaganda 40-70 pipda foydani olib chiqib ketadi (3.5R kutilmaydi).
+    2) TP ko'p aytilgan bo'lsa — target_ratio ga eng yaqin nisbatdagi TP tanlanadi.
+    3) Faqat bitta TP aytilgan bo'lsa — o'sha TP olinadi.
+    """
+    if target_ratio is None or float(target_ratio or 0) <= 0:
+        try:
+            from app.services import entry_settings as _ES
+            target_ratio = float(_ES.get_tp_ratio() or 3.5)
+        except Exception:  # noqa: BLE001
+            target_ratio = 3.5
+    d = (direction or "").upper()
+    buy = d == "BUY"
+    dist = abs(entry - sl)
+    clean_tps = [float(t) for t in (tps or [])
+                 if float(t or 0) > 0 and ((buy and float(t) > entry) or ((not buy) and float(t) < entry))]
+    if not clean_tps:
+        # 1-qoida: TP aytilmagan bo'lsa — admin sozlagan target_ratio (masalan 1:2.5 yoki 1:3.0) qat'iy ishlatiladi!
+        target_dist = dist * float(target_ratio)
+        return round(entry + target_dist if buy else entry - target_dist, 2)
+    if len(clean_tps) == 1:
+        return round(clean_tps[0], 2)
+    # 2-qoida: ko'p TP bo'lsa — target_ratio ga eng yaqinini tanlash
+    ideal_target = entry + target_ratio * dist if buy else entry - target_ratio * dist
+    best = min(clean_tps, key=lambda t: abs(t - ideal_target))
+    return round(best, 2)
 
 
 def channel_signal_levels(direction: str, entry: float | None,
@@ -441,9 +475,12 @@ def channel_signal_levels(direction: str, entry: float | None,
     if good:
         src = "CHANNEL"
     else:
-        g3, g4, g5 = TP_R_RATIOS
-        good = [round((e + n * dist) if buy else (e - n * dist), 8)
-                for n in (g3, g4, g5)]
+        try:
+            from app.services import entry_settings as _ES
+            _r_csl = float(_ES.get_tp_ratio() or 2.5)
+        except Exception:  # noqa: BLE001
+            _r_csl = 2.5
+        good = [round((e + _r_csl * dist) if buy else (e - _r_csl * dist), 8)]
         src = "R345"
     return {"ok": True, "why": "", "entry": e, "sl": float(s),
             "tps": [float(t) for t in good], "last_tp": float(good[-1]),

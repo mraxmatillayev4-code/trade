@@ -15,44 +15,99 @@ router = Router(name="stats")
 async def build_stats_text(user_id: int | None = None) -> str:
     async with async_session_factory() as session:
         s = await overall_statistics(session)
-        # v92: MANBA BO'YICHA (kanaldan olgani / bot o'zi topgani) + 3 hisob
-        extra = ""
+
+        # Kanallar bo'yicha yutuq/zarar hisobi
+        ch_stats: dict[str, dict[str, int]] = {}
         try:
-            from app.services import paper_split as PS
-            sc = await PS.source_counts(session)
-            extra += (
-                "\n━━━━━━━━━━━━━━━━\n"
-                f"<b>📡 MANBA BO‘YICHA</b>\n"
-                f"   📡 Kanaldan olingan: <b>{sc['kanal']}</b> signal\n"
-                f"   🤖 Bot o‘zi topgan: <b>{sc['ozi']}</b> signal\n"
-            )
-            if user_id is not None:
-                bk = await PS.bucket_stats(session, user_id)
-                extra += "\n" + "\n".join(PS.report_lines(bk)) + "\n"
-        except Exception:  # noqa: BLE001
+            from app.database.models.signal import Signal
+            from sqlalchemy import select
+            sigs = (await session.execute(select(Signal))).scalars().all()
+            for sig in sigs:
+                ch = str(getattr(sig, "source_channel", "") or "Boshqa").strip()
+                if not ch:
+                    ch = "Boshqa"
+                ch = ch[:25]
+                st = ch_stats.setdefault(ch, {"wins": 0, "losses": 0, "total": 0})
+                st["total"] += 1
+                res = str(getattr(sig, "result", "") or "").upper()
+                s_stat = str(getattr(sig, "status", "") or "").upper()
+                if res == "WIN" or s_stat.startswith("TP"):
+                    st["wins"] += 1
+                elif res == "LOSS" or s_stat == "SL_HIT":
+                    st["losses"] += 1
+        except Exception:
             pass
 
-    return (
-        "📈 <b>STATISTIKA</b>\n"
-        "━━━━━━━━━━━━━━━━\n"
-        f"📨 Jami signallar: <b>{s['total_signals']}</b>\n"
-        f"✅ Yutuq: {s['wins']}\n"
-        f"❌ Zarar: {s['losses']}\n"
-        f"➖ Zararsiz: {s['breakeven']}\n"
-        "━━━━━━━━━━━━━━━━\n"
-        f"🎯 Win rate: <b>{s['win_rate']:.2f}%</b>\n"
-        f"📊 Avg R: <b>{s['avg_r']:+.2f}</b>\n"
-        f"💪 Profit factor: <b>{s['profit_factor']:.2f}</b>\n"
-        f"📉 Maks drawdown: {s['max_drawdown_r']:.2f}R\n"
-        f"💵 O'rtacha daromad: {s['avg_return_pct']:+.2f}%\n"
-        f"📦 Jami R: {s['total_r']:+.2f}R\n"
-        "━━━━━━━━━━━━━━━━\n"
-        f"🏆 Eng yaxshi strategiya: <b>{s['best_strategy']}</b>\n"
-        f"⏱ Eng yaxshi timeframe: <b>{str(s['best_timeframe']).upper()}</b>\n"
-        f"💰 Eng yaxshi coin: <b>{full_label(str(s['best_symbol'])) if s['best_symbol'] != '—' else '—'}</b>\n"
-        "━━━━━━━━━━━━━━━━\n"
-        "<i>Natijalar virtual paper trading asosida.</i>"
-    ) + extra
+        # Paper hisob ma'lumotlari
+        acc_info = ""
+        try:
+            from app.services import paper_split as PS
+            if user_id is not None:
+                bk = await PS.bucket_stats(session, user_id)
+                kb_acc = bk.get("kanal", {})
+                init_bal = float(kb_acc.get("initial", 50.0) or 50.0)
+                cur_bal = float(kb_acc.get("balance", init_bal) or init_bal)
+                pnl = cur_bal - init_bal
+                pct = (pnl / init_bal * 100.0) if init_bal > 0 else 0.0
+                sign_p = "+" if pnl >= 0 else ""
+                icon_p = "🟢" if pnl >= 0 else "🔴"
+                acc_info = (
+                    f"💼 <b>HISOB HOLATI:</b>\n"
+                    f"• Boshlang'ich: <b>${init_bal:,.2f}</b>\n"
+                    f"• Joriy balans: <b>${cur_bal:,.2f}</b>\n"
+                    f"• Sof foyda: <b>{icon_p} {sign_p}${pnl:,.2f} ({sign_p}{pct:.1f}%)</b>\n"
+                )
+        except Exception:
+            pass
+
+    # Hisob-kitoblar
+    total_sig = s['total_signals']
+    wins = s['wins']
+    losses = s['losses']
+    be = s['breakeven']
+    decided = wins + losses + be
+    unfilled = max(0, total_sig - decided)
+    wr = (wins / (wins + losses) * 100.0) if (wins + losses) > 0 else 0.0
+
+    lines = [
+        "📈 <b>UMUMIY SAVDO STATISTIKASI</b>",
+        "━━━━━━━━━━━━━━━━━━━━━━━━",
+        "",
+        "📊 <b>SIGNALLAR NATIJASI:</b>",
+        f"• Jami signallar: <b>{total_sig} ta</b>",
+        f"• ✅ Foyda bilan yopilgan: <b>{wins} ta</b>",
+        f"• 🛑 Stop bilan yopilgan: <b>{losses} ta</b>",
+    ]
+    if be > 0:
+        lines.append(f"• ➖ Zararsiz yopilgan: <b>{be} ta</b>")
+    if unfilled > 0:
+        lines.append(f"• 🚫 Kirilmagan / Bekor: <b>{unfilled} ta</b>")
+
+    lines += [
+        f"• 🎯 G'alaba ko'rsatkichi (Win Rate): <b>{wr:.1f}%</b>",
+        f"• 📦 Jami R foyda: <b>{s['total_r']:+.2f}R</b>",
+        f"• 💪 Profit Factor: <b>{s['profit_factor']:.2f}</b>",
+        "",
+    ]
+
+    if acc_info:
+        lines.append(acc_info)
+
+    # Kanallar kesimida
+    if ch_stats:
+        ch_lines = ["📡 <b>KANALLAR SAMARADORLIGI:</b>"]
+        for ch_name, c_data in sorted(ch_stats.items(), key=lambda x: x[1]["wins"], reverse=True)[:4]:
+            c_decided = c_data["wins"] + c_data["losses"]
+            c_wr = (c_data["wins"] / c_decided * 100.0) if c_decided > 0 else 0.0
+            ch_lines.append(
+                f"• <b>{ch_name}</b>: {c_data['wins']} yutuq / {c_data['losses']} stop ({c_wr:.0f}% WR)"
+            )
+        lines.extend(ch_lines)
+        lines.append("")
+
+    lines.append("━━━━━━━━━━━━━━━━━━━━━━━━")
+    lines.append("<i>Natijalar signallar ijrosi va tracking asosida hisoblandi.</i>")
+    return "\n".join(lines)
 
 
 @router.callback_query(F.data == "menu:stats")

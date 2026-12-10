@@ -7,6 +7,7 @@ v50: + har bir yopilishda SABAB yoziladi (TP1/TP3/TP5/SL/VAQT TUGADI/BEKOR)
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
@@ -83,15 +84,6 @@ def _is_runner(p) -> bool:
 
 
 class SignalTracker:
-    _signal_locks: dict[int, asyncio.Lock] = {}
-    _finished_signals: set[int] = set()
-
-    @classmethod
-    def _get_signal_lock(cls, signal_id: int) -> asyncio.Lock:
-        if signal_id not in cls._signal_locks:
-            cls._signal_locks[signal_id] = asyncio.Lock()
-        return cls._signal_locks[signal_id]
-
     def __init__(self, paper_engine: PaperEngine, settings: Settings) -> None:
         self._paper = paper_engine
         self._settings = settings
@@ -100,6 +92,18 @@ class SignalTracker:
         self._last_bar: dict[int, object] = {}
         # v81: jonli (tick) tekshiruvlar soni — diagnostika uchun
         self.live_checks = 0
+        # v131: parallel coroutinlar (fast_tick, watchdog, pipeline) poygasining
+        # va xabarlar dublikat bo'lishining oldini oluvchi lock va finish kesh
+        self._signal_locks: dict[int, asyncio.Lock] = {}
+        self._finished_signals: set[int] = set()
+        # v132: kutish rejimida narx foyda tomonga qancha yurganini eslab qolish
+        self._waiting_runaway: dict[int, float] = {}
+
+    def _lock_for(self, signal_id: int) -> asyncio.Lock:
+        sid = int(signal_id)
+        if sid not in self._signal_locks:
+            self._signal_locks[sid] = asyncio.Lock()
+        return self._signal_locks[sid]
 
     def _bars_to_check(self, signal, df: pd.DataFrame) -> list[int]:
         """Oxirgi tekshiruvdan keyingi yopiq shamlarning POZITSIYALARI.
@@ -142,24 +146,34 @@ class SignalTracker:
                                 df: pd.DataFrame, notifier=None) -> None:
         """Yopiq sham(lar) bo'yicha kuzatish — v81: o'tkazib yuborilgan
         shamlarni ham tartib bilan tekshiradi (SL/TP o'tib ketmaydi)."""
-        try:
-            pos = self._bars_to_check(signal, df)
-            if not pos:
+        sid = int(getattr(signal, "id", 0) or 0)
+        if sid and sid in self._finished_signals:
+            return
+        if not bool(getattr(signal, "is_active", True)):
+            return
+        async with self._lock_for(sid):
+            if sid and sid in self._finished_signals:
                 return
-            for i in pos:
-                # momentum uchun oldingi shamlar ham beriladi (v80 qoidasi),
-                # SL/TP tekshiruvi esa AYNAN shu shamning high/low bo'yicha.
-                win = df.iloc[max(0, i - 40): i + 1]
-                await self._process(session, signal, win, notifier)
-                try:
-                    await session.refresh(signal)
-                except Exception:  # noqa: BLE001
-                    pass
-                if not bool(getattr(signal, "is_active", True)):
-                    break
-            self._mark_bar(signal, df)
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Tracker xatosi signal #%s: %s", signal.id, exc)
+            if not bool(getattr(signal, "is_active", True)):
+                return
+            try:
+                pos = self._bars_to_check(signal, df)
+                if not pos:
+                    return
+                for i in pos:
+                    # momentum uchun oldingi shamlar ham beriladi (v80 qoidasi),
+                    # SL/TP tekshiruvi esa AYNAN shu shamning high/low bo'yicha.
+                    win = df.iloc[max(0, i - 40): i + 1]
+                    await self._process(session, signal, win, notifier)
+                    try:
+                        await session.refresh(signal)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    if not bool(getattr(signal, "is_active", True)):
+                        break
+                self._mark_bar(signal, df)
+            except Exception as exc:  # noqa: BLE001
+                logger.exception("Tracker xatosi signal #%s: %s", signal.id, exc)
 
     async def live_tick(self, session: AsyncSession, signal: Signal, price: float,
                         df: pd.DataFrame | None = None, notifier=None) -> bool:
@@ -168,27 +182,37 @@ class SignalTracker:
         Narx SL yoki TP darajasidan o'tsa — shu yerda yopiladi (broker kabi).
         Momentum qarori uchun yaqin shamlardan foydalanadi.
         """
+        sid = int(getattr(signal, "id", 0) or 0)
+        if sid and sid in self._finished_signals:
+            return False
+        if not bool(getattr(signal, "is_active", True)):
+            return False
         try:
             px = float(price or 0)
             if px <= 0:
                 return False
-            base = None
-            if df is not None and len(df):
-                base = df.tail(30).copy()
-            if base is None or len(base) == 0:
-                import pandas as _pd
-                base = _pd.DataFrame(
-                    [{"open": px, "high": px, "low": px, "close": px, "volume": 0.0}]
-                )
-            else:
-                r = base.iloc[-1].to_dict()
-                r["high"] = max(float(r.get("high", px)), px)
-                r["low"] = min(float(r.get("low", px)), px)
-                r["close"] = px
-                base.iloc[-1] = r
-            self.live_checks += 1
-            await self._process(session, signal, base, notifier)
-            return True
+            async with self._lock_for(sid):
+                if sid and sid in self._finished_signals:
+                    return False
+                if not bool(getattr(signal, "is_active", True)):
+                    return False
+                base = None
+                if df is not None and len(df):
+                    base = df.tail(30).copy()
+                if base is None or len(base) == 0:
+                    import pandas as _pd
+                    base = _pd.DataFrame(
+                        [{"open": px, "high": px, "low": px, "close": px, "volume": 0.0}]
+                    )
+                else:
+                    r = base.iloc[-1].to_dict()
+                    r["high"] = max(float(r.get("high", px)), px)
+                    r["low"] = min(float(r.get("low", px)), px)
+                    r["close"] = px
+                    base.iloc[-1] = r
+                self.live_checks += 1
+                await self._process(session, signal, base, notifier)
+                return True
         except Exception as exc:  # noqa: BLE001
             logger.warning("[TRACKER] jonli tekshiruv #%s: %s",
                            getattr(signal, "id", "?"), exc)
@@ -225,6 +249,51 @@ class SignalTracker:
         buy = d.upper() == "BUY"
         lo = float(signal.entry_low or 0)
         hi = float(signal.entry_high or 0)
+
+        # v132: HARAKAT O'TIB KETGANDA TUZOQDAN HIMOYASI (RUNAWAY INVALIDATION)
+        # Agar narx kirmasdan oldin maqsad tomonga 30+ pip yurib qo'ysa va keyin
+        # zonaga qaytsa — bu yangi kirish emas, impuls so'nib qulayotgan bozor!
+        # Bunday holatda signal bekor qilinadi, qaytishda kirmaymiz.
+        from app.engine.sizing import pip_size as _pip_size132
+        _pip132 = _pip_size132(signal.symbol)
+        _run_thresh = 30.0 * _pip132   # Oltinda 30 pip = 3.0$
+        
+        sid = int(signal.id)
+        if buy and px > hi:
+            _cur_run = px - hi
+            _old_run = self._waiting_runaway.get(sid, 0.0)
+            if _cur_run > _old_run:
+                self._waiting_runaway[sid] = _cur_run
+        elif (not buy) and px < lo and px > 0:
+            _cur_run = lo - px
+            _old_run = self._waiting_runaway.get(sid, 0.0)
+            if _cur_run > _old_run:
+                self._waiting_runaway[sid] = _cur_run
+
+        _max_run = self._waiting_runaway.get(sid, 0.0)
+        if _max_run >= _run_thresh:
+            self._waiting_runaway.pop(sid, None)
+            signal.entry_status = "CANCELLED"
+            signal.status = SignalStatus.CANCELLED.value
+            signal.is_active = False
+            _run_pips = _max_run / _pip132
+            signal.close_reason = f"BEKOR: narx kirmasdan +{_run_pips:.0f} pip yurib ketdi"
+            signal.closed_at = datetime.now(timezone.utc)
+            await session.commit()
+            logger.info("[TRACKER] #%s RUNAWAY BEKOR: kirmasdan +%.0f pip yurgan", signal.id, _run_pips)
+            if notifier:
+                try:
+                    no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
+                    _bd = "BUY" if buy else "SELL"
+                    await notifier.send_event(
+                        f"⚠️ <b>{no}{signal.symbol} {_bd}</b> — <b>kirish BEKOR qilindi</b>:\n"
+                        f"   Narx zonaga kirmasdan oldin maqsadga qarab <b>+{_run_pips:.0f} pip</b> yurib bo'ldi.\n"
+                        f"   Harakat o'tib ketgani sababli qaytishda kirmaymiz (tuzoqdan himoya)."
+                    )
+                except Exception as _exc_run:  # noqa: BLE001
+                    logger.warning("[TRACKER] runaway bekor xabari: %s", _exc_run)
+            return "expired"
+
         # v122: "qaytish rejimi" (SIGNAL_UND) — narx SL tomondan zona
         # ICHIGA qaytishini kutmokda; logika teskari zona tekshiruvi bilan.
         _und122 = str(getattr(signal, "entry_mode", "") or "") == "SIGNAL_UND"
@@ -235,10 +304,28 @@ class SignalTracker:
         if not ok and _expired_now:
             ok, fill = False, 0.0
         if ok:
+            self._waiting_runaway.pop(sid, None)
             fill = float(fill)
             before = float(signal.entry or 0)
             signal.entry = round(fill, 2)
-            signal.entry_low = signal.entry_high = round(fill, 2)
+            # v133: kanalning asl zonasi saqlanadi (entry_low/high o'chirilmaydi)
+            if not signal.entry_low:
+                signal.entry_low = lo
+            if not signal.entry_high:
+                signal.entry_high = hi
+            
+            # v133: Agar kanal aniq TP aytmagan bo'lsa — TP haqiqiy kirish narxidan (fill) sozlamadagi nisbatda qayta hisoblanadi!
+            if str(getattr(signal, "entry_tps_src", "") or "").upper() != "CHANNEL":
+                from app.services import entry_settings as _ES
+                _cur_r = float(_ES.get_tp_ratio() or 2.5)
+                _dist133 = abs(fill - float(signal.sl))
+                _target_m = _dist133 * _cur_r
+                if buy:
+                    signal.tp1 = round(fill + _target_m, 2)
+                else:
+                    signal.tp1 = round(fill - _target_m, 2)
+                signal.tp2 = signal.tp3 = signal.tp1
+
             # v128 (X9): izohni AVVAL qisqartirib, keyin "· kirdi N" qo'shamiz —
             # eski holatda qator oxiridan kesilib "kirdi 4,)" ko'rinishi chiqardi.
             _b128 = str(signal.entry_note or "")[:72].rstrip()
@@ -563,6 +650,11 @@ class SignalTracker:
 
     async def _process(self, session: AsyncSession, signal: Signal,
                        df: pd.DataFrame, notifier) -> None:
+        sid = int(getattr(signal, "id", 0) or 0)
+        if sid and sid in self._finished_signals:
+            return
+        if not bool(getattr(signal, "is_active", True)):
+            return
         if df is None or len(df) < 1:
             return
         last = df.iloc[-1]
@@ -664,12 +756,41 @@ class SignalTracker:
         if sl_closed and notifier:
             locked = [p for p in sl_closed if int(getattr(p, "stage", 0) or 0) == 13]
             be_only = all(getattr(p, "sl_moved_to_be", False) for p in sl_closed) and not locked
-            word = ("−1R STOP" if not be_only and not locked
-                    else ("🔒 +4R qulfda yopildi (momentum so'ndi)" if locked
-                          else "🔒 TP1 stopda yopildi (foyda qulflangan)"))
+            _tp1_reached = any(int(getattr(p, "stage", 0) or 0) in (1, 11) for p in sl_closed) or str(getattr(signal, "status", "")) == SignalStatus.TP1_HIT.value
+            _part1_done = False
+            try:
+                from sqlalchemy import select
+                from app.database.models.paper import PaperPosition, PaperStatus
+                _p1_done_db = (await session.execute(
+                    select(PaperPosition.id).where(
+                        PaperPosition.signal_id == signal.id,
+                        PaperPosition.stage.in_((1, 2)),
+                        PaperPosition.status == PaperStatus.CLOSED.value
+                    )
+                )).first() is not None
+                if _p1_done_db:
+                    _part1_done = True
+            except Exception:
+                pass
+
+            if not be_only and not locked:
+                word = "−1R STOP"
+                _icon = "🛑"
+            elif locked:
+                word = "🔒 +4R qulfda yopildi (momentum so'ndi)"
+                _icon = "🛑"
+            elif _part1_done:
+                word = f"🛡 2-qism zararsiz stopda yopildi (Breakeven 0.00$)"
+                _icon = "🔵"
+            elif _tp1_reached:
+                word = "🔒 TP1 stopda yopildi (foyda qulflangan)"
+                _icon = "🔒"
+            else:
+                word = "🛡 Zararsizga surilgan stopda yopildi (Breakeven 0.00$)"
+                _icon = "🔵"
             no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
             await notifier.send_event(
-                f"🛑 <b>{no}{signal.symbol}</b> — {word} (2 lot) "
+                f"{_icon} <b>{no}{signal.symbol}</b> — {word} ({len(sl_closed)} lot) "
                 f"@ {format_price(sl_closed[0].sl)}"
                 + ("  · Lot 2 shartiga muvofiq: 4R dan past bo'lmadi." if locked else "")
             )
@@ -678,19 +799,132 @@ class SignalTracker:
         if not positions:
             locked = [p for p in sl_closed if int(getattr(p, "stage", 0) or 0) == 13]
             be = any(getattr(p, "sl_moved_to_be", False) for p in sl_closed)
+            _part1_done = False
+            try:
+                from sqlalchemy import select
+                from app.database.models.paper import PaperPosition, PaperStatus
+                _p1_done_db = (await session.execute(
+                    select(PaperPosition.id).where(
+                        PaperPosition.signal_id == signal.id,
+                        PaperPosition.stage.in_((1, 2)),
+                        PaperPosition.status == PaperStatus.CLOSED.value
+                    )
+                )).first() is not None
+                if _p1_done_db:
+                    _part1_done = True
+            except Exception:
+                pass
+            _tp1_reached = any(int(getattr(p, "stage", 0) or 0) in (1, 11) for p in sl_closed) or str(getattr(signal, "status", "")) == SignalStatus.TP1_HIT.value
             if not be:
                 signal.status = SignalStatus.SL_HIT.value
             elif locked:
                 signal.status = SignalStatus.TP4_HIT.value       # v80: 4R qulf
+            elif _part1_done:
+                signal.status = SignalStatus.TP1_HIT.value
+            elif _tp1_reached:
+                signal.status = SignalStatus.TP1_HIT.value
+            else:
+                signal.status = SignalStatus.SL_HIT.value
+
+            if _part1_done:
+                _finish_reason = "1-QISM +50 PIP OLINDI, 2-QISM BREAKEVEN"
+                _finish_rhint = None
+            elif be and not _tp1_reached and not locked:
+                _finish_reason = "BREAKEVEN"
+                _finish_rhint = 0.0
+            elif _tp1_reached:
+                _finish_reason = "BE (himoya)"
+                _finish_rhint = 1.0
+            else:
+                _finish_reason = ""
+                _finish_rhint = -1.0
+
             await self._finish_signal(
                 session, signal, notifier,
-                # v125: SL TP1 ga surilgan bo'lsa — yopilish narxi ham TP1 (+1R),
-                # original SL emas. Bu yordamchi holda eski "breakeven"dan faqat
-                # yaqqol foydaga o'zgaradi.
                 exit_price=float(sl_closed[0].sl) if be else float(signal.sl),
-                r_hint=None if locked else (1.0 if be else -1.0),
+                r_hint=_finish_rhint,
+                reason=_finish_reason,
             )
             return
+
+        # 1.5) v136: LOTLAR VA QISMLAR (PARTIAL TP + BREAKEVEN RUNNER - Variant A)
+        try:
+            from app.engine.sizing import pip_size as _pip_size_be
+            from app.services import lot_settings as _LS
+            from app.database.models.paper import PaperPosition, PaperStatus
+            _cfg_parts = await _LS.get_parts_config(session)
+            _p1_pips = float(_cfg_parts.get("p1_pips", 50.0))
+            _be_enabled = bool(_cfg_parts.get("be_enabled", True))
+            _pip_be = _pip_size_be(signal.symbol)
+            _be_thresh = _p1_pips * _pip_be
+            _ent_val = float(signal.entry or 0.0)
+            if _ent_val > 0:
+                _cur_gain = (high - _ent_val) if buy else (_ent_val - low)
+                if _cur_gain >= _be_thresh:
+                    p1_open = [p for p in positions if int(getattr(p, "stage", 0) or 0) < 10 and str(p.status) == PaperStatus.OPEN.value]
+                    p2_open = [p for p in positions if int(getattr(p, "stage", 0) or 0) >= 10 and str(p.status) == PaperStatus.OPEN.value]
+
+                    _p1_closed_now = []
+                    _p1_money_made = 0.0
+                    if p1_open:
+                        _p1_target = round(_ent_val + _be_thresh, 2) if buy else round(_ent_val - _be_thresh, 2)
+                        _fill_p1_px = self._px(last, _p1_target, buy, "tp")
+                        for p in list(p1_open):
+                            try:
+                                await self._fill(session, p, _fill_p1_px, count_trade=False, reason="PARTIAL_TP")
+                                p.stage = 1
+                                _p1_closed_now.append(p)
+                                _diff = abs(_fill_p1_px - _ent_val)
+                                _p1_money_made += _diff * float(p.qty_total or 0.0)
+                            except Exception as _exc_f:
+                                logger.error("[TRACKER] 1-qism fill: %s", _exc_f)
+
+                    _be_moved = False
+                    if _be_enabled and p2_open:
+                        for p in p2_open:
+                            if not getattr(p, "sl_moved_to_be", False):
+                                _cur_sl = float(p.sl or signal.sl or 0.0)
+                                if (buy and _cur_sl < _ent_val) or ((not buy) and _cur_sl > _ent_val):
+                                    p.sl = _ent_val
+                                    p.sl_moved_to_be = True
+                                    p.stage = 11
+                                    _be_moved = True
+
+                    if _p1_closed_now or _be_moved:
+                        await session.commit()
+                        logger.info("[TRACKER] #%s 1-qism yopildi (%d lot, +%.2f$) / 2-qism BE surildi: SL = %.2f",
+                                    signal.id, len(_p1_closed_now), _p1_money_made, _ent_val)
+                        if notifier:
+                            no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
+                            _c1 = len(_p1_closed_now)
+                            _l1 = round(float(_p1_closed_now[0].qty_total or 0.0) / 100.0, 2) if _p1_closed_now else 0.01
+                            _c2 = len(p2_open)
+                            _l2 = round(float(p2_open[0].qty_total or 0.0) / 100.0, 2) if p2_open else 0.01
+                            _be_msg = f"\n   🛡 2-qism ({_c2} ta {_l2:,.2f} lot) Stop Loss'i kirish narxiga (<b>zararsizga</b>) surildi: {format_price(_ent_val)}." if _be_moved else ""
+                            await notifier.send_event(
+                                f"🎯 <b>{no}{signal.symbol}</b> — <b>+{_p1_pips:,.0f} pipda 1-qism yopildi!</b>\n"
+                                f"   💵 Naqd foyda: <b>{_c1} ta {_l1:,.2f} lot (+{_p1_money_made:,.2f}$)</b>"
+                                f"{_be_msg}\n"
+                                f"   Bitim endi 100% xavfsiz (orqaga qaytsa ham zarar bo'lmaydi)!"
+                            )
+                        # v125: broker modify enqueue
+                        if _be_moved:
+                            try:
+                                from app.services import broker as _brk
+                                _cfg_b = await _brk.load_cfg(session)
+                                if _brk.is_ready(_cfg_b):
+                                    await _brk.enqueue(
+                                        session, "MODIFY", symbol=str(getattr(signal, "symbol", "") or ""),
+                                        side=str(getattr(signal, "direction", "") or "BUY"),
+                                        sl=float(_ent_val), comment="SINO Lot2 BE",
+                                        signal_id=int(getattr(signal, "id", 0) or 0))
+                            except Exception as _b_err:
+                                logger.warning("[BRK] BE modify: %s", _b_err)
+
+                        # Update positions list
+                        positions = [p for p in positions if p not in _p1_closed_now]
+        except Exception as _exc_be:  # noqa: BLE001
+            logger.warning("[TRACKER] 1-qism / breakeven xatosi: %s", _exc_be)
 
         # 2) TP1 himoya — v125 (USER QOIDASI SL→TP1): TP1 teganda qolgan lot
         #    (Lot2) stopi TP1 ga sudraladi — foyda UNTILEng +1R dan pasaymaydi.
@@ -732,93 +966,87 @@ class SignalTracker:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[BRK] MODIFY yuborish: %s", exc)
 
-        # 3) v116 NORM-SAFE foyda rejimi (YANGI USER QOIDASI — v109 bekor):
-        #    Lot 1 — TP1 da yopiladi (normal foyda qulflanadi, mikro emas);
-        #    Lot 2 — TP2 da (yagona TP bo'lsa — o'sha TP da);
-        #    TP1 da ikkala lot stopi kirishga suriladi (BE, xavfsiz — yuqorida).
-        #    "Juda kam foydada ham yopmasin, hirs bilan oxirigacha ham emas" —
-        #    o'rtacha maqsad ~100 pip/kun uchun barqaror sxema.
-        _t1_116, _t2_116 = 0.0, 0.0
-        try:
-            from app.engine.risk import norm_safe_targets as _NST116
-            _t1_116, _t2_116 = _NST116(signal)
-        except Exception:  # noqa: BLE001
-            _t1_116 = float(getattr(signal, "tp1", 0.0) or 0.0)
-            _t2_116 = float(getattr(signal, "tp2", 0.0) or 0.0) or _t1_116
-        if positions and _t1_116 > 0 and hit_above(_t1_116):
-            lot1 = [p for p in positions
-                    if int(getattr(p, "stage", 0) or 0) < 10]
-            if lot1:
-                _px1 = self._px(last, _t1_116, buy, "tp")
-                first = True
-                for p in lot1:
-                    try:
-                        await self._fill(session, p, _px1, count_trade=first,
-                                         reason="TP1_NORM")
-                        first = False
-                    except Exception as exc:  # noqa: BLE001
-                        logger.error("[TRACKER] TP1 norm fill: %s", exc)
-                positions = [p for p in positions if p not in lot1]
-                if str(signal.status) not in (
-                    SignalStatus.TP2_HIT.value, SignalStatus.TP3_HIT.value,
-                    SignalStatus.TP4_HIT.value,
-                ):
-                    signal.status = SignalStatus.TP1_HIT.value
-                await session.commit()
-                no = (f"№{signal.signal_no} "
-                      if getattr(signal, "signal_no", None) else "")
-                if notifier:
-                    await notifier.send_event(
-                        f"\U0001F3AF <b>{no}{signal.symbol}</b> — <b>Lot 1 TP1 da "
-                        f"yopildi</b> @ {format_price(_t1_116)}."
-                        + (" Lot 2 davom etadi — stop kirishda (xavfsiz)."
-                           if positions else "")
-                    )
-                logger.info("[TRACKER] #%s Lot1 TP1 NORM %.2f (%d lot)",
-                            signal.id, _t1_116, len(lot1))
-                if not positions:
-                    await self._finish_signal(session, signal, notifier,
-                                              exit_price=_t1_116)
-                    return
-        if positions and _t2_116 > 0 and hit_above(_t2_116):
-            _px2 = self._px(last, _t2_116, buy, "tp")
-            for p in positions:
+        # 3) v129 (USER QOIDASI): IKKALA LOT HAM KANAL AYTGAN TP DA BIRDAN YOPILSIN!
+        # Lot 1 va Lot 2 ajratilmaydi — bitta kanal TP da ikkala lot ham 100% birdan yopiladi!
+        _target_tp = float(getattr(signal, "tp1", 0.0) or getattr(signal, "tp", 0.0) or 0.0)
+        if not _target_tp:
+            try:
+                from app.notifications.telegram import tps_of
+                _tlist = tps_of(signal)
+                if _tlist:
+                    _target_tp = float(_tlist[0])
+            except Exception:  # noqa: BLE001
+                pass
+
+        if positions and _target_tp > 0 and hit_above(_target_tp):
+            _px_tp = self._px(last, _target_tp, buy, "tp")
+            for p in list(positions):
                 try:
-                    await self._fill(session, p, _px2, count_trade=False,
-                                     reason="TP2_SAFE")
+                    await self._fill(session, p, _px_tp, count_trade=False,
+                                     reason="TP_HIT")
                 except Exception as exc:  # noqa: BLE001
-                    logger.error("[TRACKER] TP2 safe fill: %s", exc)
-            signal.status = (SignalStatus.TP2_HIT.value if _t2_116 != _t1_116
-                             else SignalStatus.TP1_HIT.value)
+                    logger.error("[TRACKER] TP fill: %s", exc)
+            signal.status = SignalStatus.TP1_HIT.value
             await session.commit()
             no = (f"№{signal.signal_no} "
                   if getattr(signal, "signal_no", None) else "")
+            _src_tp = str(getattr(signal, "entry_tps_src", "") or "").upper()
+            if _src_tp == "CHANNEL":
+                _tp_desc = "kanal aytgan TP da"
+            else:
+                try:
+                    from app.services import entry_settings as _ES
+                    _cur_r = float(_ES.get_tp_ratio() or 2.5)
+                    _tp_desc = f"bot hisoblagan TP da (1:{_cur_r:.1f})"
+                except Exception:
+                    _tp_desc = "bot hisoblagan TP da"
+
+            _p1_done_db = False
+            try:
+                from sqlalchemy import select
+                from app.database.models.paper import PaperPosition, PaperStatus
+                _p1_done_db = (await session.execute(
+                    select(PaperPosition.id).where(
+                        PaperPosition.signal_id == signal.id,
+                        PaperPosition.stage.in_((1, 2)),
+                        PaperPosition.status == PaperStatus.CLOSED.value
+                    )
+                )).first() is not None
+            except Exception:
+                pass
+
+            if _p1_done_db:
+                _close_msg = f"🎯 <b>{no}{signal.symbol}</b> — <b>TP tegdi!</b> 2-qism {_tp_desc} yopildi @ {format_price(_target_tp)}."
+                _fin_reason = "1-QISM +50 PIP, 2-QISM TO'LIQ TP"
+            else:
+                _close_msg = f"🎯 <b>{no}{signal.symbol}</b> — <b>TP tegdi!</b> Barcha lotlar {_tp_desc} yopildi @ {format_price(_target_tp)}."
+                _fin_reason = "TP"
+
             if notifier:
-                await notifier.send_event(
-                    f"\U0001F3C1 <b>{no}{signal.symbol}</b> — <b>Lot 2 TP2 da "
-                    f"yopildi</b> @ {format_price(_t2_116)}. "
-                    "Signal yakunlandi (NORM-SAFE)."
-                )
-            logger.info("[TRACKER] #%s Lot2 TP2 SAFE %.2f", signal.id, _t2_116)
+                await notifier.send_event(_close_msg)
+            logger.info("[TRACKER] #%s %s: %.2f", signal.id, _close_msg, _target_tp)
             await self._finish_signal(session, signal, notifier,
-                                      exit_price=_t2_116)
+                                      exit_price=_target_tp,
+                                      reason=_fin_reason)
             return
 
     async def _finish_signal(self, session, signal, notifier, *,
                              exit_price: float, r_hint: float | None = None,
                              reason: str = "") -> None:
-        if signal.id in self._finished_signals:
-            logger.warning('[TRACKER] Signal #%s allaqachon yopilgan, takroriy finish o\'tkazib yuborildi', signal.id)
+        sid = int(getattr(signal, "id", 0) or 0)
+        if sid and sid in self._finished_signals:
+            logger.info("[TRACKER] #%s signal allaqachon finish qilingan, dublikat to'xtatildi", sid)
             return
-        async with self._get_signal_lock(signal.id):
-            if signal.id in self._finished_signals:
-                return
-            self._finished_signals.add(signal.id)
         left = await self._paper.open_positions(session, signal_id=signal.id)
         if left:
             return
         if signal.r_multiple is not None and not signal.is_active:
+            if sid:
+                self._finished_signals.add(sid)
             return
+        if sid:
+            self._finished_signals.add(sid)
+        signal.is_active = False
         # HAQIQIY natija: yopilgan lotlardan hisoblanadi (taxmin emas).
         # Aks holda karta "ZARARSIZ +0.00R" deb yozib, pul esa +300$ ko'rsatardi.
         r = None
