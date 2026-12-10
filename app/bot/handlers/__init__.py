@@ -24,6 +24,7 @@ def get_main_router() -> Router:
     router = Router()
     router.include_router(common.router)
     router.include_router(persist.router)  # v128: ZAXIRA VA BAZA TIKLASH BIRINCHI O'RINDA
+    router.include_router(settings.router)  # v136: SOZLAMALAR KANAL FILTRIDAN OLDIN BO'LISHI SHART!
     router.include_router(admin_panel.router)  # v121
     router.include_router(calc.router)  # v108: kalkulyator
     router.include_router(channels.router)
@@ -37,5 +38,4 @@ def get_main_router() -> Router:
     router.include_router(backtest.router)
     router.include_router(paper.router)
     router.include_router(reports.router)
-    router.include_router(settings.router)
     return router

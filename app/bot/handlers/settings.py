@@ -125,6 +125,7 @@ async def choose_parts_menu(message: Message, state) -> None:
 
 
 @router.message(SettingsState.parts_menu, F.text.startswith("🔢 1-qism soni"))
+@router.message(F.text.startswith("🔢 1-qism soni"))
 async def ask_p1_count(message: Message, state) -> None:
     await state.set_state(SettingsState.p1_count)
     await message.answer(
@@ -154,6 +155,7 @@ async def set_p1_count_val(message: Message, state) -> None:
 
 
 @router.message(SettingsState.parts_menu, F.text.startswith("📦 1-qism hajmi"))
+@router.message(F.text.startswith("📦 1-qism hajmi"))
 async def ask_p1_lot(message: Message, state) -> None:
     await state.set_state(SettingsState.p1_lot)
     await message.answer(
@@ -183,6 +185,7 @@ async def set_p1_lot_val(message: Message, state) -> None:
 
 
 @router.message(SettingsState.parts_menu, F.text.startswith("📏 1-qism masofasi"))
+@router.message(F.text.startswith("📏 1-qism masofasi"))
 async def ask_p1_pips(message: Message, state) -> None:
     await state.set_state(SettingsState.p1_pips)
     await message.answer(
@@ -212,6 +215,7 @@ async def set_p1_pips_val(message: Message, state) -> None:
 
 
 @router.message(SettingsState.parts_menu, F.text.startswith("🔢 2-qism soni"))
+@router.message(F.text.startswith("🔢 2-qism soni"))
 async def ask_p2_count(message: Message, state) -> None:
     await state.set_state(SettingsState.p2_count)
     await message.answer(
@@ -241,6 +245,7 @@ async def set_p2_count_val(message: Message, state) -> None:
 
 
 @router.message(SettingsState.parts_menu, F.text.startswith("📦 2-qism hajmi"))
+@router.message(F.text.startswith("📦 2-qism hajmi"))
 async def ask_p2_lot(message: Message, state) -> None:
     await state.set_state(SettingsState.p2_lot)
     await message.answer(
@@ -270,6 +275,7 @@ async def set_p2_lot_val(message: Message, state) -> None:
 
 
 @router.message(SettingsState.parts_menu, F.text.startswith("🛡 Breakeven"))
+@router.message(F.text.startswith("🛡 Breakeven"))
 async def toggle_be(message: Message, state) -> None:
     from app.services import lot_settings as _LS
     async with async_session_factory() as session:

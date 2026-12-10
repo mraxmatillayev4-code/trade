@@ -108,13 +108,40 @@ def _is_forward(message: Message) -> bool:
 class AdminSignalIn(Filter):
     """Admin forward/rasm/signal-matn — istalgan menyudan."""
 
-    async def __call__(self, message: Message) -> bool:
+    async def __call__(self, message: Message, **kwargs) -> bool:
         user = message.from_user
         if user is None or not _is_admin(user.id):
             return False
+
+        # v136: FSM holatida (sozlamalar, menyular) bo'lsa — HECH QACHON kanal signali emas!
+        state = kwargs.get("state")
+        if state is not None:
+            try:
+                cur = await state.get_state()
+                if cur is not None:
+                    return False
+            except Exception:
+                pass
+
         t = (message.text or "").strip()
+        if not t and not getattr(message, "photo", None) and not getattr(message, "document", None) and not getattr(message, "caption", None):
+            return False
+
         if t in _MENU_BTNS or (t.startswith("/") and len(t) > 1):
             return False
+
+        # v136: Bot menyusi tugmalari / emoji prefikslari (Sozlamalar, qismlar, masofa...)
+        _UI_PREFIXES = ("📏", "🔢", "📦", "🛡", "🎯", "⚙️", "✅", "⬜", "⬅️", "🎚", "👤", "📡", "🔥", "📊", "📚", "📈", "💼", "🗓", "💰", "🤖", "ℹ️", "➕", "➖", "🔎", "❓")
+        if any(t.startswith(p) for p in _UI_PREFIXES):
+            return False
+
+        try:
+            from app.bot.keyboards import is_menu_text
+            if is_menu_text(t):
+                return False
+        except Exception:
+            pass
+
         step = (_login_tmp.get(user.id) or {}).get("step")
         if step:
             return False

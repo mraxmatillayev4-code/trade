@@ -313,6 +313,11 @@ def is_close_message(text: str | None) -> bool:
     raw = _norm_uc(str(text or ""))
     if not raw.strip():
         return False
+    # v136: Bot sozlamalari / menyusi xabarlari hech qachon yopish signali emas!
+    if any(k in raw.lower() for k in ("qism", "masofa", "sozlama", "sozlamalar", "variant", "runner")):
+        return False
+    if any(raw.startswith(p) for p in ("📏", "🔢", "📦", "🛡", "🎯", "⚙️", "🎚", "⬅️")):
+        return False
     if _CLOSE_NOW.search(raw):
         return True
     if _PROFIT_NOW.search(raw):
