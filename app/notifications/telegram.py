@@ -1327,6 +1327,38 @@ class TelegramNotifier:
                     )
         except Exception as exc:  # noqa: BLE001
             logger.warning("[NOTIFY] hisob qatori: %s", exc)
+
+        # v138: Agar broker (Exness) ulangan bo'lsa — uning balansi ham ko'rsatiladi
+        try:
+            import asyncio
+            from app.services import broker as _brk
+            async with _session() as _s:
+                _bcfg = await _brk.load_cfg(_s)
+            if _bcfg and _brk.is_ready(_bcfg):
+                _b_bal = float(_bcfg.get("balance") or 0.0)
+                _b_eq = float(_bcfg.get("equity") or _b_bal)
+                _b_lbl = "Exness" if _brk.is_exness(_bcfg) else "Broker"
+                if _brk.is_exness(_bcfg):
+                    try:
+                        from app.services.broker_exness import ExnessDirectBridge
+                        _br = ExnessDirectBridge(int(_bcfg["login"]), _brk.get_password(_bcfg), str(_bcfg.get("server") or "Exness-MT5Trial"))
+                        _info = await asyncio.wait_for(_br.account_info(), timeout=3.5)
+                        if _info and _info.get("balance") is not None:
+                            _b_bal = float(_info["balance"])
+                            _b_eq = float(_info.get("equity") or _b_bal)
+                            async with _session() as _s2:
+                                await _brk.report(
+                                    _s2, _bcfg.get("token") or "",
+                                    balance=_b_bal,
+                                    equity=_b_eq,
+                                    free_margin=float(_info.get("free_margin") or _b_bal),
+                                    leverage=_info.get("leverage"),
+                                )
+                    except Exception:
+                        pass
+                text += f"\n⚡️ <b>{_b_lbl} hisobingiz:</b> <b>{_b_bal:,.2f}$</b> (Equity: <b>{_b_eq:,.2f}$</b>)"
+        except Exception as _b_err:
+            logger.debug("[NOTIFY] broker qatori: %s", _b_err)
         try:
             from app.bot.keyboards import result_short_kb
             _kb = result_short_kb(int(signal.id))

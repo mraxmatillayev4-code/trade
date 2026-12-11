@@ -562,8 +562,18 @@ async def result_full_view(callback: CallbackQuery) -> None:
     if sig is None:
         await callback.answer("Signal topilmadi", show_alert=True)
         return
+    txt = format_result(sig, own)
+    try:
+        from app.services import broker as _brk
+        _bcfg = await _brk.load_cfg(session)
+        if _bcfg and _brk.is_ready(_bcfg):
+            _b_bal = float(_bcfg.get("balance") or 0.0)
+            _b_lbl = "Exness" if _brk.is_exness(_bcfg) else "Broker"
+            txt += f"\n\n⚡️ <b>{_b_lbl} balansingiz:</b> <b>{_b_bal:,.2f}$</b>"
+    except Exception:
+        pass
     await callback.message.edit_text(
-        format_result(sig, own),
+        txt,
         reply_markup=kb.result_full_kb(signal_id),
         parse_mode="HTML",
         disable_web_page_preview=True,
@@ -581,6 +591,15 @@ async def result_short_view(callback: CallbackQuery) -> None:
         await callback.answer("Signal topilmadi", show_alert=True)
         return
     text = format_result_short(sig, own)
+    try:
+        from app.services import broker as _brk
+        _bcfg = await _brk.load_cfg(session)
+        if _bcfg and _brk.is_ready(_bcfg):
+            _b_bal = float(_bcfg.get("balance") or 0.0)
+            _b_lbl = "Exness" if _brk.is_exness(_bcfg) else "Broker"
+            text += f"\n⚡️ <b>{_b_lbl} balansingiz:</b> <b>{_b_bal:,.2f}$</b>"
+    except Exception:
+        pass
     await callback.message.edit_text(
         text,
         reply_markup=kb.result_short_kb(signal_id),
