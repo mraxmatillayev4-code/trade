@@ -20,6 +20,47 @@ logger = get_logger("broker_exness")
 SUCCESS_RETCODES = {0, 1, 10008, 10009, 10011}  # DONE, DONE_PARTIAL, PLACED, OK
 
 
+def normalize_exness_server(val: str, kind: str = "demo") -> str:
+    """Foydalanuvchi kiritgan server nomini Exness formatiga moslashtirish.
+
+    Masalan:
+      '16' -> 'Exness-MT5Trial16' (demo) yoki 'Exness-MT5Real16' (real)
+      'trial16' -> 'Exness-MT5Trial16'
+      'mt5trial16' -> 'Exness-MT5Trial16'
+      'real2' -> 'Exness-MT5Real2'
+      'Exness-MT5Trial16' -> 'Exness-MT5Trial16'
+    """
+    s = (val or "").strip()
+    k = (kind or "demo").lower()
+    if not s:
+        return "Exness-MT5Trial" if k == "demo" else "Exness-MT5Real"
+
+    if s.isdigit():
+        num = int(s)
+        if k == "demo":
+            return "Exness-MT5Trial" if num == 1 else f"Exness-MT5Trial{num}"
+        return "Exness-MT5Real" if num == 1 else f"Exness-MT5Real{num}"
+
+    import re
+    s_clean = s.replace(" ", "").replace("_", "").replace("-", "")
+
+    m_trial = re.search(r"trial(\d+)?", s_clean, re.IGNORECASE)
+    if m_trial:
+        num = m_trial.group(1)
+        return f"Exness-MT5Trial{num}" if num and num != "1" else "Exness-MT5Trial"
+
+    m_real = re.search(r"real(\d+)?", s_clean, re.IGNORECASE)
+    if m_real:
+        num = m_real.group(1)
+        return f"Exness-MT5Real{num}" if num and num != "1" else "Exness-MT5Real"
+
+    if not s.lower().startswith("exness"):
+        prefix = "Exness-MT5Trial" if k == "demo" else "Exness-MT5Real"
+        return f"{prefix}{s}"
+
+    return s
+
+
 async def check_exness_credentials(login: int, password: str, server: str) -> dict:
     """Tekshirish: ulanish, login va hisob ma'lumotlarini olish."""
     client = None
@@ -59,11 +100,11 @@ async def check_exness_credentials(login: int, password: str, server: str) -> di
     except Exception as exc:
         msg = str(exc)
         if "Login failed" in msg or "dd=3" in msg:
-            msg = "Login yoki savdo paroli noto'g'ri kiritildi."
+            msg = f"'{srv}' serverida hisob topilmadi yoki savdo paroli noto'g'ri (Server raqami to'g'ri ekanligini tekshiring)."
         elif "ServerNotFound" in msg:
             msg = f"'{server}' nomli Exness serveri topilmadi."
         elif isinstance(exc, asyncio.TimeoutError):
-            msg = "Exness serveriga ulanish vaqti tugadi (Timeout)."
+            msg = f"'{srv}' Exness serveriga ulanish vaqti tugadi (Timeout)."
         logger.warning("[EXNESS-TEST] xato: %s", exc)
         return {"ok": False, "error": msg}
     finally:

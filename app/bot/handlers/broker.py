@@ -438,9 +438,16 @@ async def st_ex_password(message: Message, state: FSMContext) -> None:
 
     if kind == "demo":
         kb_srv = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🎯 Exness-MT5Trial (Standart Demo)", callback_data="brk:exsrv:Exness-MT5Trial"),
+            InlineKeyboardButton(text="🎯 Exness-MT5Trial16", callback_data="brk:exsrv:Exness-MT5Trial16"),
+            InlineKeyboardButton(text="🎯 Exness-MT5Trial", callback_data="brk:exsrv:Exness-MT5Trial"),
         ], [
-            InlineKeyboardButton(text="✍️ Boshqa server yozish", callback_data="brk:exsrv:custom"),
+            InlineKeyboardButton(text="Exness-MT5Trial2", callback_data="brk:exsrv:Exness-MT5Trial2"),
+            InlineKeyboardButton(text="Exness-MT5Trial3", callback_data="brk:exsrv:Exness-MT5Trial3"),
+        ], [
+            InlineKeyboardButton(text="Exness-MT5Trial4", callback_data="brk:exsrv:Exness-MT5Trial4"),
+            InlineKeyboardButton(text="Exness-MT5Trial5", callback_data="brk:exsrv:Exness-MT5Trial5"),
+        ], [
+            InlineKeyboardButton(text="✍️ Boshqa raqam yoki server yozish", callback_data="brk:exsrv:custom"),
         ], [
             InlineKeyboardButton(text="⬅️ Bekor", callback_data="brk:cancel"),
         ]])
@@ -455,25 +462,33 @@ async def st_ex_password(message: Message, state: FSMContext) -> None:
             InlineKeyboardButton(text="Exness-MT5Real5", callback_data="brk:exsrv:Exness-MT5Real5"),
             InlineKeyboardButton(text="Exness-MT5Real6", callback_data="brk:exsrv:Exness-MT5Real6"),
         ], [
-            InlineKeyboardButton(text="✍️ Boshqa server yozish", callback_data="brk:exsrv:custom"),
+            InlineKeyboardButton(text="✍️ Boshqa raqam yoki server yozish", callback_data="brk:exsrv:custom"),
         ], [
             InlineKeyboardButton(text="⬅️ Bekor", callback_data="brk:cancel"),
         ]])
 
     await message.answer(
-        "⚡️ Exness Direct <b>4-qadam: Serverni tanlang</b> yoki yozib yuboring:\n\n"
-        f"<i>Hisob turi: <b>{kind.upper()}</b></i>\n"
-        "Quyidagi tugmalardan birini bosing yoki nomini yozib yuboring:",
+        "⚡️ Exness Direct <b>4-qadam: Serverni tanlang yoki raqamini yozing</b>\n\n"
+        "⚠️ <b>DIQQAT: Server nomi hisobingizga 100% mos bo'lishi shart!</b>\n"
+        "Exness har bir hisob uchun alohida server (masalan: <code>Exness-MT5Trial16</code>) beradi.\n\n"
+        "📱 <b>Qayerdan ko'rish mumkin?</b>\n"
+        "Exness ilovasida ➡️ Hisobingiz ustiga bosing ➡️ <b>«Детали счета (Account details)»</b> ➡️ <b>«Сервер»</b>.\n\n"
+        "✍️ <b>Server nomini yuboring:</b>\n"
+        "• Masalan: <code>Exness-MT5Trial16</code>\n"
+        "• Yoki <b>shunchaki raqamini</b> yuboring: <code>16</code> <i>(bot avtomatik to'g'rilab oladi)</i>\n\n"
+        "Yoki quyidagi tugmalardan birini bosing:",
         parse_mode="HTML", reply_markup=kb_srv,
     )
 
 
 async def _finish_exness_connect(message_or_target: Message, state: FSMContext, uid: int, server_name: str) -> None:
+    from app.services.broker_exness import normalize_exness_server, check_exness_credentials
+
     tmp = _TMP.get(uid, {})
     login = tmp.get("login")
     password = tmp.get("password")
     kind = tmp.get("kind", "demo")
-    server = (server_name or "Exness-MT5Trial").strip()
+    server = normalize_exness_server(server_name, kind)
 
     status_msg = await message_or_target.answer(
         f"⏳ <b>Exness serveriga ulanish tekshirilmoqda...</b>\n"
@@ -483,19 +498,38 @@ async def _finish_exness_connect(message_or_target: Message, state: FSMContext, 
         parse_mode="HTML",
     )
 
-    from app.services.broker_exness import check_exness_credentials
     res = await check_exness_credentials(login, password, server)
 
     if not res.get("ok"):
         err = res.get("error", "Noma'lum xatolik")
+
+        kb_retry = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🎯 Exness-MT5Trial16 bilan sinash", callback_data="brk:exsrv:Exness-MT5Trial16"),
+        ], [
+            InlineKeyboardButton(text="✍️ Boshqa server raqamini yozish", callback_data="brk:exsrv:custom"),
+        ], [
+            InlineKeyboardButton(text="🔄 Boshidan boshlash", callback_data="brk:cancel"),
+        ]]) if kind == "demo" else InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✍️ Boshqa server nomini yozish", callback_data="brk:exsrv:custom"),
+        ], [
+            InlineKeyboardButton(text="🔄 Boshidan boshlash", callback_data="brk:cancel"),
+        ]])
+
         await status_msg.edit_text(
             f"❌ <b>Exness'ga ulanib bo'lmadi!</b>\n\n"
+            f"<b>Tekshirilgan server:</b> <code>{server}</code>\n"
+            f"<b>MT5 Login:</b> <code>{login}</code>\n"
             f"<b>Sabab:</b> {err}\n\n"
-            f"💡 <i>Iltimos, MT5 login, savdo paroli va server nomini Exness ilovasi yoki shaxsiy kabinetingizdan tekshirib qaytadan urinib ko'ring.</i>\n\n"
-            f"Qaytadan urinish: /broker",
+            f"🔍 <b>Nega bunday bo'ldi?</b>\n"
+            f"Exness'da har bir hisob o'zining alohida server raqamida (masalan: <b>Exness-MT5Trial16</b>) joylashgan bo'ladi. "
+            f"Agar boshqa server (masalan, Trial 1) tanlansa, broker hisobni topolmay «Login xato» qaytaradi.\n\n"
+            f"📱 <b>Serverni bilish uchun:</b>\n"
+            f"Exness ilovasida hisobingiz ustiga bosing ➡️ «Детали счета» ➡️ «Сервер» qatoriga qarang.\n\n"
+            f"💡 <i>Login va parolingiz saqlab turilibdi. Serverni to'g'rilab darhol qayta ulanishingiz mumkin (yoki raqamini yozib yuboring):</i>",
             parse_mode="HTML",
+            reply_markup=kb_retry,
         )
-        await state.clear()
+        await state.set_state(BrokerState.ex_server)
         return
 
     async with async_session_factory() as s:
@@ -537,22 +571,33 @@ async def cb_ex_srv(cb: CallbackQuery, state: FSMContext) -> None:
         await cb.answer("Faqat admin.", show_alert=True)
         return
     srv = (cb.data or "").split(":", 2)[-1]
+    uid = int(cb.from_user.id)
     if srv == "custom":
-        await cb.message.answer("✍️ Exness server nomini yozib yuboring (masalan <code>Exness-MT5Real7</code>):", parse_mode="HTML")
+        await cb.message.answer(
+            "✍️ <b>Server nomini yoki raqamini yozib yuboring:</b>\n\n"
+            "Masalan: <code>16</code> yoki <code>Exness-MT5Trial16</code> yoki <code>Exness-MT5Real7</code>",
+            parse_mode="HTML",
+        )
         await cb.answer()
         return
     await cb.answer()
-    await _finish_exness_connect(cb.message, state, int(cb.from_user.id), srv)
+    from app.services.broker_exness import normalize_exness_server
+    kind = _TMP.get(uid, {}).get("kind", "demo")
+    normalized = normalize_exness_server(srv, kind)
+    await _finish_exness_connect(cb.message, state, uid, normalized)
 
 
 @router.message(BrokerState.ex_server, F.text)
 async def st_ex_server(message: Message, state: FSMContext) -> None:
     await _menu_exit(message, state)
-    srv = (message.text or "").strip()
-    if not srv:
-        await message.answer("Server nomini kiriting:")
+    raw = (message.text or "").strip()
+    if not raw:
+        await message.answer("Server nomini yoki raqamini kiriting (masalan: 16):")
         return
     uid = int(message.from_user.id) if message.from_user else 0
+    from app.services.broker_exness import normalize_exness_server
+    kind = _TMP.get(uid, {}).get("kind", "demo")
+    srv = normalize_exness_server(raw, kind)
     await _finish_exness_connect(message, state, uid, srv)
 
 
