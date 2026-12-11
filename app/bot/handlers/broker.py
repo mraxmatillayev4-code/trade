@@ -19,6 +19,7 @@ import gzip
 from aiogram import F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     BufferedInputFile,
@@ -64,6 +65,11 @@ class BrokerState(StatesGroup):
     mlogin = State()
     mpassword = State()
     mserver = State()
+    # v138: Exness Direct
+    ex_kind = State()
+    ex_login = State()
+    ex_password = State()
+    ex_server = State()
 
 
 def _kb_kind() -> InlineKeyboardMarkup:
@@ -75,22 +81,31 @@ def _kb_kind() -> InlineKeyboardMarkup:
     ]])
 
 
-def _kb_status() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="🔄 Holatni yangilash", callback_data="brk:status"),
-    ], [
-        InlineKeyboardButton(text="📥 Ko'prik skripti", callback_data="brk:script"),
-        InlineKeyboardButton(text="🔑 Yangi token", callback_data="brk:token"),
-    ], [
+def _kb_status(cfg: dict | None = None) -> InlineKeyboardMarkup:
+    buttons = [
+        [InlineKeyboardButton(text="🔄 Holatni yangilash", callback_data="brk:status")],
+    ]
+    if cfg and brk.is_exness(cfg):
+        buttons.append([
+            InlineKeyboardButton(text="📊 Ochiq pozitsiyalar", callback_data="brk:positions"),
+            InlineKeyboardButton(text="⚡️ Ulanishni tekshirish", callback_data="brk:test_conn"),
+        ])
+    else:
+        buttons.append([
+            InlineKeyboardButton(text="📥 Ko'prik skripti", callback_data="brk:script"),
+            InlineKeyboardButton(text="🔑 Yangi token", callback_data="brk:token"),
+        ])
+    buttons.append([
         InlineKeyboardButton(text="🗑 Ulanishni uzish", callback_data="brk:off"),
-    ]])
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def _kb_start() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="➕ Broker ulash", callback_data="brk:add"),
+        InlineKeyboardButton(text="⚡️ Exness Direct ulash (Tavsiya)", callback_data="brk:prov:exness"),
     ], [
-        InlineKeyboardButton(text="📥 Ko'prik skripti", callback_data="brk:script"),
+        InlineKeyboardButton(text="➕ Boshqa brokerlar (MetaApi / MT5)", callback_data="brk:add"),
     ]])
 
 
@@ -294,50 +309,251 @@ def _is_admin(uid: int | None) -> bool:
 
 @router.message(Command("broker"))
 @router.message(F.text == "\U0001F3E6 Broker")
-async def cmd_broker(message: Message, state) -> None:
+async def cmd_broker(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id if message.from_user else None
     if not _is_admin(uid):
         await message.answer("🏦 Broker ulash — faqat admin.")
         return
     await state.clear()
-    text = await _status_text()
     async with async_session_factory() as s:
-        cfg = await brk.load_cfg(s)
-    kb_ = _kb_status() if brk.is_ready(cfg) else _kb_start()
+        cfg = await brk.summary(s)
+    text = brk.status_text(cfg)
+    kb_ = _kb_status(cfg) if brk.is_ready(cfg) else _kb_start()
     await message.answer(text, parse_mode="HTML", reply_markup=kb_)
-    await message.answer(
-        "ℹ️ <b>Ikki yo'l bor (v119):</b>\n"
-        "☁️ <b>MetaAPI (bulut)</b> — tavsiya! MT5 akkaunt Metaapi bulutida ishlaydi: "
-        "kompyuteringiz shart emas, 24/7. 1 hisobga bepul.\n"
-        "💻 <b>Lokal ko'prik</b> — kompyuteringizda <code>mt5_bridge.py</code> doimiy ishlashi kerak; "
-        "komp o'chsa yangi signal ochilmaydi (SL/TP broker serverida qoladi).\n"
-        "«➕ Broker ulash» → yo'lni tanlang. Avval <b>DEMO</b> bilan sinab ko'ring!",
-        parse_mode="HTML",
-    )
+    if not brk.is_ready(cfg):
+        await message.answer(
+            "ℹ️ <b>Exness hisobini ulash (Tavsiya etiladi):</b>\n"
+            "⚡️ <b>Exness Direct (Bulut)</b> — MT5 login, parol va serveringizni kiritasiz. "
+            "MetaApi yoki kompyuter shart emas, to'liq bulutda 24/7 ishlaydi!\n\n"
+            "Boshlash uchun «⚡️ Exness Direct ulash» tugmasini bosing.",
+            parse_mode="HTML",
+        )
 
 
 @router.callback_query(F.data == "brk:add")
-async def cb_add(cb: CallbackQuery, state) -> None:
+async def cb_add(cb: CallbackQuery, state: FSMContext) -> None:
     if not _is_admin(cb.from_user.id if cb.from_user else None):
         await cb.answer("Faqat admin.", show_alert=True)
         return
     _TMP[int(cb.from_user.id)] = {}
     kb_prov = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="\u2601 MetaAPI (bulut - KOMP shart emas)", callback_data="brk:prov:metaapi"),
+        InlineKeyboardButton(text="⚡️ Exness Direct (Eng oson, Bulutda ⭐️)", callback_data="brk:prov:exness"),
     ], [
-        InlineKeyboardButton(text="\U0001F4BB Lokal ko\u2019prik (v74, MT5 kompyuterda)", callback_data="brk:prov:bridge"),
+        InlineKeyboardButton(text="☁️ MetaAPI (bulut)", callback_data="brk:prov:metaapi"),
     ], [
-        InlineKeyboardButton(text="\u2B05 Bekor", callback_data="brk:cancel"),
+        InlineKeyboardButton(text="💻 Lokal ko'prik (v74, MT5 kompyuterda)", callback_data="brk:prov:bridge"),
+    ], [
+        InlineKeyboardButton(text="⬅️ Bekor", callback_data="brk:cancel"),
     ]])
     await cb.message.answer(
-        "<b>Qaysi yo\u2019l bilan ulaysiz?</b>\n"
-        "<b>MetaAPI (bulut)</b> - kompyuteringiz o\u2019chiq bo\u2019lsa ham savdo ishlaydi; "
-        "MT5 akkauntingiz MetaaPI bulutida ulanadi. FREE tier: 1 hisobga bepul. "
-        "Yaratish uchun https://app.metaaPI.cloud da ro\u2019yxatdan o\u2019tasiz.\n"
-        "<b>Lokal ko\u2019prik (v74)</b> - sizning kompyuteringizda mt5_bridge.py doimiy ishlashi kerak; "
-        "komp o\u2019chsa yangi signal ochilmaydi (SL/TP esa broker serverida turibdi).",
+        "<b>Broker ulash usulini tanlang:</b>\n\n"
+        "⚡️ <b>Exness Direct (Tavsiya!)</b> — eng oson yo'l! "
+        "Exness MT5 login va parolingizni kiritasiz, bot to'g'ridan-to'g'ri bulutda ulanadi. "
+        "Kompyuter ham, uchinchi tomon servislari (MetaApi) ham shart emas!\n\n"
+        "☁️ <b>MetaAPI (bulut)</b> — tashqi MetaApi xizmati orqali ulanish.\n\n"
+        "💻 <b>Lokal ko'prik</b> — kompyuteringizda mt5_bridge.py doimiy ishlashi kerak.",
         parse_mode="HTML", reply_markup=kb_prov)
     await cb.answer()
+
+
+@router.callback_query(F.data == "brk:prov:exness")
+async def cb_prov_exness(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id if cb.from_user else None):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    _TMP[int(cb.from_user.id)] = {"provider": "exness"}
+    kb_ex_kind = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="🧪 DEMO (Exness-MT5Trial)", callback_data="brk:exk:demo"),
+        InlineKeyboardButton(text="💰 REAL (Haqiqiy hisob)", callback_data="brk:exk:real"),
+    ], [
+        InlineKeyboardButton(text="⬅️ Bekor", callback_data="brk:cancel"),
+    ]])
+    await state.set_state(BrokerState.ex_kind)
+    await cb.message.answer(
+        "⚡️ <b>Exness Direct ulash — 1-qadam</b>\n\n"
+        "Hisob turini tanlang:\n"
+        "🧪 <b>DEMO</b> — sinov hisobi (avval sinov hisobida tekshirish tavsiya etiladi)\n"
+        "💰 <b>REAL</b> — haqiqiy savdo hisobi",
+        parse_mode="HTML", reply_markup=kb_ex_kind,
+    )
+    await cb.answer()
+
+
+@router.callback_query(F.data.startswith("brk:exk:"))
+async def cb_ex_kind(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id if cb.from_user else None):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    kind = (cb.data or "").split(":")[-1]
+    uid = int(cb.from_user.id)
+    _TMP[uid] = _TMP.get(uid, {})
+    _TMP[uid]["kind"] = kind if kind in brk.KINDS else "demo"
+    _TMP[uid]["provider"] = "exness"
+    await state.set_state(BrokerState.ex_login)
+    await cb.message.answer(
+        "⚡️ Exness Direct <b>2-qadam: MT5 Login</b> raqamini yuboring.\n\n"
+        "Masalan: <code>20194851</code> yoki <code>14258930</code>\n"
+        "<i>(Exness shaxsiy kabinetingizdagi MT5 hisob raqami)</i>",
+        parse_mode="HTML",
+    )
+    await cb.answer()
+
+
+@router.message(BrokerState.ex_login, F.text)
+async def st_ex_login(message: Message, state: FSMContext) -> None:
+    await _menu_exit(message, state)
+    raw = (message.text or "").strip()
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if not digits:
+        await message.answer("❌ Noto'g'ri login. Faqat raqam kiritilishi kerak (masalan <code>12345678</code>):", parse_mode="HTML")
+        return
+    uid = int(message.from_user.id) if message.from_user else 0
+    _TMP[uid] = _TMP.get(uid, {})
+    _TMP[uid]["login"] = int(digits)
+    await state.set_state(BrokerState.ex_password)
+    await message.answer(
+        "⚡️ Exness Direct <b>3-qadam: Savdo paroli (Trading Password)</b> ni yuboring.\n\n"
+        "🔒 <i>Xavfsizlik uchun siz yuborgan xabar bot tomonidan zudlik bilan o'chiriladi.</i>",
+        parse_mode="HTML",
+    )
+
+
+@router.message(BrokerState.ex_password, F.text)
+async def st_ex_password(message: Message, state: FSMContext) -> None:
+    await _menu_exit(message, state)
+    pwd = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    if not pwd:
+        await message.answer("❌ Parol bo'sh bo'lishi mumkin emas. Qaytadan kiriting:")
+        return
+    uid = int(message.from_user.id) if message.from_user else 0
+    _TMP[uid] = _TMP.get(uid, {})
+    _TMP[uid]["password"] = pwd
+
+    kind = _TMP[uid].get("kind", "demo")
+    await state.set_state(BrokerState.ex_server)
+
+    if kind == "demo":
+        kb_srv = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🎯 Exness-MT5Trial (Standart Demo)", callback_data="brk:exsrv:Exness-MT5Trial"),
+        ], [
+            InlineKeyboardButton(text="✍️ Boshqa server yozish", callback_data="brk:exsrv:custom"),
+        ], [
+            InlineKeyboardButton(text="⬅️ Bekor", callback_data="brk:cancel"),
+        ]])
+    else:
+        kb_srv = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Exness-MT5Real", callback_data="brk:exsrv:Exness-MT5Real"),
+            InlineKeyboardButton(text="Exness-MT5Real2", callback_data="brk:exsrv:Exness-MT5Real2"),
+        ], [
+            InlineKeyboardButton(text="Exness-MT5Real3", callback_data="brk:exsrv:Exness-MT5Real3"),
+            InlineKeyboardButton(text="Exness-MT5Real4", callback_data="brk:exsrv:Exness-MT5Real4"),
+        ], [
+            InlineKeyboardButton(text="Exness-MT5Real5", callback_data="brk:exsrv:Exness-MT5Real5"),
+            InlineKeyboardButton(text="Exness-MT5Real6", callback_data="brk:exsrv:Exness-MT5Real6"),
+        ], [
+            InlineKeyboardButton(text="✍️ Boshqa server yozish", callback_data="brk:exsrv:custom"),
+        ], [
+            InlineKeyboardButton(text="⬅️ Bekor", callback_data="brk:cancel"),
+        ]])
+
+    await message.answer(
+        "⚡️ Exness Direct <b>4-qadam: Serverni tanlang</b> yoki yozib yuboring:\n\n"
+        f"<i>Hisob turi: <b>{kind.upper()}</b></i>\n"
+        "Quyidagi tugmalardan birini bosing yoki nomini yozib yuboring:",
+        parse_mode="HTML", reply_markup=kb_srv,
+    )
+
+
+async def _finish_exness_connect(message_or_target: Message, state: FSMContext, uid: int, server_name: str) -> None:
+    tmp = _TMP.get(uid, {})
+    login = tmp.get("login")
+    password = tmp.get("password")
+    kind = tmp.get("kind", "demo")
+    server = (server_name or "Exness-MT5Trial").strip()
+
+    status_msg = await message_or_target.answer(
+        f"⏳ <b>Exness serveriga ulanish tekshirilmoqda...</b>\n"
+        f"Server: <code>{server}</code>\n"
+        f"Login: <code>{login}</code>\n\n"
+        f"<i>Iltimos, kuting (bu 5-10 soniya vaqt olishi mumkin)...</i>",
+        parse_mode="HTML",
+    )
+
+    from app.services.broker_exness import check_exness_credentials
+    res = await check_exness_credentials(login, password, server)
+
+    if not res.get("ok"):
+        err = res.get("error", "Noma'lum xatolik")
+        await status_msg.edit_text(
+            f"❌ <b>Exness'ga ulanib bo'lmadi!</b>\n\n"
+            f"<b>Sabab:</b> {err}\n\n"
+            f"💡 <i>Iltimos, MT5 login, savdo paroli va server nomini Exness ilovasi yoki shaxsiy kabinetingizdan tekshirib qaytadan urinib ko'ring.</i>\n\n"
+            f"Qaytadan urinish: /broker",
+            parse_mode="HTML",
+        )
+        await state.clear()
+        return
+
+    async with async_session_factory() as s:
+        cfg = await brk.save_cfg_exness(
+            s,
+            login=int(login),
+            password=str(password),
+            server=str(server),
+            kind=str(kind),
+            balance=float(res.get("balance", 0.0)),
+            equity=float(res.get("equity", 0.0)),
+            free_margin=float(res.get("free_margin", 0.0)),
+            leverage=int(res.get("leverage", 100)),
+        )
+
+    await state.clear()
+    _TMP.pop(uid, None)
+
+    await status_msg.edit_text(
+        f"🎉 <b>EXNESS HISOBI MUVAFFAQIYATLI ULANDI!</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"🏦 Server: <code>{server}</code>\n"
+        f"👤 Login: <code>{brk.mask_login(login)}</code>\n"
+        f"💵 Balans: <b>{res.get('balance', 0.0):,.2f}$</b>\n"
+        f"📊 Equity: <b>{res.get('equity', 0.0):,.2f}$</b>\n"
+        f"🛡 Erkin marja: <b>{res.get('free_margin', 0.0):,.2f}$</b>\n"
+        f"⚡️ Yelkasi (Leverage): <b>1:{res.get('leverage', 100)}</b>\n\n"
+        f"🚀 <b>Savdo tayyor!</b>\n"
+        f"Signallar to'g'ridan-to'g'ri Exness hisobingizda avtomatik ochiladi va yopiladi.\n"
+        f"💡 <i>Kompyuter ochiq turishi shart emas, to'liq bulutda 24/7 ishlaydi.</i>",
+        parse_mode="HTML",
+        reply_markup=_kb_status(cfg),
+    )
+
+
+@router.callback_query(F.data.startswith("brk:exsrv:"))
+async def cb_ex_srv(cb: CallbackQuery, state: FSMContext) -> None:
+    if not _is_admin(cb.from_user.id if cb.from_user else None):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    srv = (cb.data or "").split(":", 2)[-1]
+    if srv == "custom":
+        await cb.message.answer("✍️ Exness server nomini yozib yuboring (masalan <code>Exness-MT5Real7</code>):", parse_mode="HTML")
+        await cb.answer()
+        return
+    await cb.answer()
+    await _finish_exness_connect(cb.message, state, int(cb.from_user.id), srv)
+
+
+@router.message(BrokerState.ex_server, F.text)
+async def st_ex_server(message: Message, state: FSMContext) -> None:
+    await _menu_exit(message, state)
+    srv = (message.text or "").strip()
+    if not srv:
+        await message.answer("Server nomini kiriting:")
+        return
+    uid = int(message.from_user.id) if message.from_user else 0
+    await _finish_exness_connect(message, state, uid, srv)
 
 
 @router.callback_query(F.data == "brk:prov:bridge")
@@ -686,8 +902,89 @@ async def step_server(message: Message, state) -> None:
 
 @router.callback_query(F.data == "brk:status")
 async def cb_status(cb: CallbackQuery) -> None:
-    await cb.message.answer(await _status_text(), parse_mode="HTML", reply_markup=_kb_status())
+    async with async_session_factory() as s:
+        cfg = await brk.summary(s)
+    text = brk.status_text(cfg)
+    try:
+        await cb.message.edit_text(text, parse_mode="HTML", reply_markup=_kb_status(cfg))
+    except Exception:
+        await cb.message.answer(text, parse_mode="HTML", reply_markup=_kb_status(cfg))
     await cb.answer("Yangilandi")
+
+
+@router.callback_query(F.data == "brk:positions")
+async def cb_positions(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id if cb.from_user else None):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    async with async_session_factory() as s:
+        cfg = await brk.load_cfg(s)
+    if not brk.is_exness(cfg):
+        await cb.answer("Faqat Exness hisoblari uchun.", show_alert=True)
+        return
+    await cb.answer("Pozitsiyalar olinmoqda...")
+    from app.services.broker_exness import ExnessDirectBridge
+    bridge = ExnessDirectBridge(int(cfg["login"]), str(cfg["password"]), str(cfg.get("server") or "Exness-MT5Trial"))
+    poss = await bridge.positions()
+    if not poss:
+        await cb.message.answer("📂 <b>Brokerda hozircha ochiq pozitsiyalar yo'q.</b>", parse_mode="HTML")
+        return
+    lines = ["📊 <b>EXNESS OCHIQ POZITSIYALARI:</b>", "━━━━━━━━━━━━━━━━━━━━"]
+    tot_profit = 0.0
+    for p in poss:
+        prof = float(p.get("profit") or 0.0)
+        tot_profit += prof
+        p_icon = "🟢" if prof >= 0 else "🔴"
+        lines.append(
+            f"{p_icon} <b>#{p['ticket']}</b> {p['symbol']} {p['type']} {p['lot']} lot\n"
+            f"   Narx: {p['price']} · Foyda: <b>{prof:+,.2f}$</b>\n"
+            f"   SL: {p['sl']} · TP: {p['tp']} · <i>{p.get('comment') or '—'}</i>"
+        )
+    lines.append("━━━━━━━━━━━━━━━━━━━━")
+    tot_icon = "🟢" if tot_profit >= 0 else "🔴"
+    lines.append(f"{tot_icon} <b>Jami suzuvchi foyda: {tot_profit:+,.2f}$</b>")
+    await cb.message.answer("\n".join(lines), parse_mode="HTML")
+
+
+@router.callback_query(F.data == "brk:test_conn")
+async def cb_test_conn(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id if cb.from_user else None):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
+    async with async_session_factory() as s:
+        cfg = await brk.load_cfg(s)
+    if not brk.is_exness(cfg):
+        await cb.answer("Faqat Exness hisoblari uchun.", show_alert=True)
+        return
+    await cb.answer("Ulanish tekshirilmoqda...")
+    from app.services.broker_exness import check_exness_credentials
+    import time
+    t0 = time.time()
+    res = await check_exness_credentials(int(cfg["login"]), str(cfg["password"]), str(cfg.get("server") or "Exness-MT5Trial"))
+    elapsed = (time.time() - t0) * 1000
+    if res.get("ok"):
+        async with async_session_factory() as s:
+            await brk.report(s, cfg.get("token") or "",
+                             balance=res["balance"],
+                             equity=res["equity"],
+                             free_margin=res["free_margin"],
+                             leverage=res["leverage"])
+        await cb.message.answer(
+            f"🟢 <b>ULANISH ALO SIFATDA!</b>\n"
+            f"━━━━━━━━━━━━━━━━━━━━\n"
+            f"⚡️ Kechikish (Ping): <b>{elapsed:.0f} ms</b>\n"
+            f"💵 Balans: <b>{res['balance']:,.2f}$</b>\n"
+            f"📊 Equity: <b>{res['equity']:,.2f}$</b>\n"
+            f"🛡 Erkin marja: <b>{res['free_margin']:,.2f}$</b>\n"
+            f"⚡️ Leverage: <b>1:{res['leverage']}</b>\n"
+            f"☁️ Server: <code>{res['server']}</code>",
+            parse_mode="HTML",
+        )
+    else:
+        await cb.message.answer(
+            f"🔴 <b>Ulanishda muammo aniqlandi:</b>\n<code>{res.get('error')}</code>",
+            parse_mode="HTML",
+        )
 
 
 @router.callback_query(F.data == "brk:script")

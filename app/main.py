@@ -632,6 +632,17 @@ class Application:
         self._scheduler_tasks.append(asyncio.create_task(
             _guarded("metaapi-exec", _metaapi_task122)(), name="metaapi-exec"))
 
+        # v138: Exness Direct WebSocket ijrosi (kompyuter va MetaApi shart emas, to'g'ridan-to'g'ri bulutda)
+        async def _exness_task138() -> None:
+            try:
+                from app.services import broker_exness_exec as _BEX138
+                await _BEX138.loop(async_session_factory)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[EXNESS] vazifa: %s", exc)
+
+        self._scheduler_tasks.append(asyncio.create_task(
+            _guarded("exness-exec", _exness_task138)(), name="exness-exec"))
+
         # v85: baza sog'ligi + offline navbat
         self._scheduler_tasks.append(asyncio.create_task(_guarded("db-health", db_health_task)(), name="db-health"))
         self._scheduler_tasks.append(asyncio.create_task(_guarded("offline-queue", offline_task)(), name="offline-queue"))

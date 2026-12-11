@@ -151,6 +151,8 @@ def creds(cfg: dict) -> dict:
 
 def is_ready(cfg: dict | None) -> bool:
     cfg = cfg or {}
+    if cfg.get("provider") == "exness":
+        return bool(cfg.get("login") and cfg.get("password") and cfg.get("server"))
     if cfg.get("provider") == "metaapi":
         return bool(cfg.get("api_token") and cfg.get("account_id"))
     return bool(cfg.get("token") and cfg.get("login") and cfg.get("password"))
@@ -158,6 +160,75 @@ def is_ready(cfg: dict | None) -> bool:
 
 def is_metaapi(cfg: dict | None) -> bool:
     return str((cfg or {}).get("provider") or "") == "metaapi"
+
+
+def is_exness(cfg: dict | None) -> bool:
+    return str((cfg or {}).get("provider") or "") == "exness"
+
+
+async def save_cfg_exness(session: AsyncSession, *, kind: str, login: str | int, password: str,
+                          server: str, user_id: int | None = None, label: str = "Exness",
+                          balance: float | None = None, equity: float | None = None,
+                          free_margin: float | None = None, leverage: int | None = None,
+                          **extra) -> dict:
+    """v138: Exness (bulut / MT5 Direct) ma'lumotlarini saqlaydi."""
+    old = await load_cfg(session)
+    k = (kind or "demo").lower()
+    cfg = {
+        "provider": "exness",
+        "kind": k if k in KINDS else "demo",
+        "login": str(login or "").strip(),
+        "password": _enc(password or ""),
+        "server": str(server or "").strip(),
+        "label": str(label or "Exness").strip(),
+        "token": old.get("token") or new_token(),
+        "user_id": int(user_id if user_id is not None else (old.get("user_id") or 0)),
+        "created_at": old.get("created_at") or datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "status": "ulangan",
+        "auto_trade": bool(old.get("auto_trade", True)),
+        "last_seen": time.time(),
+        "balance": float(balance if balance is not None else (old.get("balance") or 0.0)),
+        "equity": float(equity if equity is not None else (old.get("equity") or old.get("balance") or 0.0)),
+        "free_margin": float(free_margin if free_margin is not None else (old.get("free_margin") or old.get("balance") or 0.0)),
+        "leverage": int(leverage if leverage is not None else (old.get("leverage") or 100)),
+        "positions": [],
+        "bridge_ver": "exness-direct",
+        "last_error": "",
+    }
+    await _save(session, COMPONENT, cfg)
+    logger.info("[BRK] Exness saqlandi: %s login=%s server=%s", cfg["kind"], mask_login(cfg["login"]), cfg["server"])
+    return cfg
+
+
+async def notify_broker_error(error_msg: str, *, symbol: str = "", side: str = "",
+                              lot: float = 0.0, balance: float = 0.0,
+                              margin_needed: float = 0.0, free_margin: float = 0.0,
+                              login: str = "", server: str = "") -> None:
+    """Hisobda mablag' yetarli bo'lmaganda yoki broker rad etganda Telegramga ogohlantirish yuborish."""
+    try:
+        from app.services.channel_inbox import tell_admin
+        lines = [
+            "⚠️ <b>BROKER OGOHLANTIRISH — LOT OCHILMADI!</b>",
+            "━━━━━━━━━━━━━━━━━━━━",
+        ]
+        if login:
+            lines.append(f"🏦 Hisob: <code>{mask_login(login)}</code> ({server or 'Exness'})")
+        if symbol:
+            lines.append(f"🪙 Juftlik: <b>{symbol} {side}</b>")
+        if lot > 0:
+            lines.append(f"📦 Lot hajmi: <b>{lot:.2f} lot</b>")
+        if balance > 0:
+            lines.append(f"💵 Hisob balansi: <b>{balance:,.2f}$</b>")
+        if free_margin > 0:
+            lines.append(f"🛡 Erkin marja: <b>{free_margin:,.2f}$</b>")
+        if margin_needed > 0:
+            lines.append(f"🛑 Kerakli marja: <b>~{margin_needed:,.2f}$</b>")
+        lines.append(f"❌ <b>Sabab:</b> {error_msg}")
+        lines.append("\n💡 <i>Hisobingizni to'ldiring yoki «⚙️ Lot sozlamalari» bo'limidan lot hajmini/sonini kamaytiring.</i>")
+        await tell_admin("\n".join(lines))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[BRK] notify error: %s", exc)
 
 
 async def save_cfg_metaapi(session: AsyncSession, *, kind: str, api_token: str,
@@ -206,25 +277,31 @@ def link_state(cfg: dict | None) -> str:
     if not cfg.get("login"):
         return "ulanmagan"
     seen = float(cfg.get("last_seen") or 0.0)
-    if seen and (time.time() - seen) <= STALE_AFTER:
+    threshold = 120.0 if is_exness(cfg) else STALE_AFTER
+    if seen and (time.time() - seen) <= threshold:
         return "ulangan"
     if seen:
         return "aloqa yo'q"
-    return "ko'prik kutilmoqda"
+    return "ulanmoqda..." if is_exness(cfg) else "ko'prik kutilmoqda"
 
 
 def status_text(cfg: dict | None) -> str:
     from app.core.timeuz import format_tashkent
 
     cfg = cfg or {}
+    ex = is_exness(cfg)
     meta = is_metaapi(cfg)
     if not cfg.get("login") and not (meta and cfg.get("account_id")):
         return ("🏦 <b>BROKER ULANMAGAN</b>\n"
                 "Ulash uchun: /broker yoki «🏦 Broker» tugmasi.")
     st = link_state(cfg)
     icon = {"ulangan": "🟢", "aloqa yo'q": "🟠",
-            "ko'prik kutilmoqda": "🟡"}.get(st, "⚪️")
-    if meta:
+            "ko'prik kutilmoqda": "🟡", "ulanmoqda...": "🟡"}.get(st, "⚪️")
+    if ex:
+        title = "🏦 <b>BROKER — ⚡️ Exness Direct (Bulut)</b>"
+        login_ln = (f"Hisob: <code>{mask_login(cfg.get('login'))}</code> · Server: <code>{cfg.get('server') or 'Exness-MT5Trial'}</code>\n"
+                    "☁️ <i>Bulutda to'g'ridan-to'g'ri (Kompyuter va MetaApi shart emas)</i>")
+    elif meta:
         title = "🏦 <b>BROKER — ☁️ MetaAPI (bulut)</b>"
         login_ln = (f"Account: <code>{str(cfg.get('account_id') or '')[:8]}…</code>"
                     " · Kompyuter shart emas")
@@ -244,17 +321,21 @@ def status_text(cfg: dict | None) -> str:
             lines.append(f"⏱ Oxirgi aloqa: {format_tashkent(_seen_dt)}")
         except Exception:  # noqa: BLE001
             pass
-    if cfg.get("balance"):
-        lines.append(f"💵 Broker balansi: <b>{float(cfg['balance']):,.2f}$</b>")
-        lines.append(f"📊 Equity: <b>{float(cfg.get('equity') or 0):,.2f}$</b>")
+    if cfg.get("balance") is not None and cfg.get("balance") != "":
+        lines.append(f"💵 Balans: <b>{float(cfg['balance']):,.2f}$</b>")
+        lines.append(f"📊 Equity: <b>{float(cfg.get('equity') or cfg['balance']):,.2f}$</b>")
+    if cfg.get("free_margin") is not None and cfg.get("free_margin") != "":
+        lines.append(f"🛡 Erkin marja: <b>{float(cfg['free_margin']):,.2f}$</b>")
+    if cfg.get("leverage"):
+        lines.append(f"⚡️ Yelkasi (Leverage): <b>1:{cfg.get('leverage')}</b>")
     pos = cfg.get("positions") or []
     if pos:
-        lines.append(f"📂 Brokerda ochiq pozitsiya: <b>{len(pos)}</b>")
+        lines.append(f"📂 Ochiq pozitsiyalar: <b>{len(pos)} ta</b>")
     pend = int(cfg.get("pending") or 0)
     if pend:
-        lines.append(f"📤 Yuborilmagan buyruq: <b>{pend}</b>")
+        lines.append(f"📤 Kutilayotgan buyruq: <b>{pend} ta</b>")
     if cfg.get("last_error"):
-        lines.append(f"⚠️ Xato: {str(cfg['last_error'])[:120]}")
+        lines.append(f"⚠️ Ogohlantirish: <code>{str(cfg['last_error'])[:140]}</code>")
     return "\n".join(lines)
 
 
@@ -388,6 +469,10 @@ async def report(session: AsyncSession, token: str, **data) -> dict:
         cfg["balance"] = float(data.get("balance") or 0.0)
     if "equity" in data:
         cfg["equity"] = float(data.get("equity") or 0.0)
+    if "free_margin" in data:
+        cfg["free_margin"] = float(data.get("free_margin") or 0.0)
+    if "leverage" in data:
+        cfg["leverage"] = data.get("leverage")
     if "positions" in data:
         pos = data.get("positions") or []
         cfg["positions"] = pos if isinstance(pos, list) else []
