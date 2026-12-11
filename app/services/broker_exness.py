@@ -65,10 +65,12 @@ async def check_exness_credentials(login: int, password: str, server: str) -> di
     """Tekshirish: ulanish, login va hisob ma'lumotlarini olish."""
     client = None
     try:
+        from app.services.broker import get_password
+        pwd = get_password({"password": password})
         srv = (server or "").strip() or "Exness-MT5Trial"
         client = AsyncMT5Client.from_server(srv)
         await asyncio.wait_for(client.connect(), timeout=15.0)
-        await asyncio.wait_for(client.login(int(login), password), timeout=15.0)
+        await asyncio.wait_for(client.login(int(login), pwd), timeout=15.0)
         await asyncio.wait_for(client.init_trading(), timeout=12.0)
 
         info = None
@@ -120,7 +122,8 @@ class ExnessDirectBridge:
 
     def __init__(self, login: int, password: str, server: str) -> None:
         self.login = int(login)
-        self.password = str(password)
+        from app.services.broker import get_password
+        self.password = get_password({"password": password})
         self.server = str(server or "Exness-MT5Trial").strip()
         self.client: AsyncMT5Client | None = None
         self._lock = asyncio.Lock()
@@ -193,7 +196,7 @@ class ExnessDirectBridge:
     async def account_info(self) -> dict[str, Any]:
         """Hisob balansi, equity va erkin marja."""
         if not await self.ensure_connected():
-            return {"balance": 0.0, "equity": 0.0, "free_margin": 0.0, "leverage": 100}
+            return {}
         try:
             info = None
             summary = None
@@ -206,6 +209,9 @@ class ExnessDirectBridge:
             except Exception:
                 pass
 
+            if not info and not summary:
+                return {}
+
             bal = float(getattr(info, "balance", 0.0) or getattr(summary, "equity", 0.0) or 0.0)
             eq = float(getattr(summary, "equity", 0.0) or bal)
             free_m = float(getattr(summary, "free_margin", 0.0) or bal)
@@ -213,6 +219,7 @@ class ExnessDirectBridge:
             cur = str(getattr(info, "currency", "USD") or "USD")
 
             return {
+                "ok": True,
                 "balance": bal,
                 "equity": eq,
                 "free_margin": free_m,
@@ -222,7 +229,7 @@ class ExnessDirectBridge:
             }
         except Exception as exc:
             logger.warning("[EXNESS] account_info: %s", exc)
-            return {"balance": 0.0, "equity": 0.0, "free_margin": 0.0, "leverage": 100}
+            return {}
 
     async def positions(self) -> list[dict[str, Any]]:
         """Ochiq pozitsiyalar ro'yxati."""

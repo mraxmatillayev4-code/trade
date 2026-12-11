@@ -948,6 +948,25 @@ async def step_server(message: Message, state) -> None:
 @router.callback_query(F.data == "brk:status")
 async def cb_status(cb: CallbackQuery) -> None:
     async with async_session_factory() as s:
+        cfg = await brk.load_cfg(s)
+        if cfg and brk.is_exness(cfg) and brk.is_ready(cfg):
+            try:
+                from app.services.broker_exness import ExnessDirectBridge
+                bridge = ExnessDirectBridge(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
+                info = await bridge.account_info()
+                if info and "balance" in info:
+                    poss = await bridge.positions()
+                    await brk.report(
+                        s, cfg.get("token") or "",
+                        balance=float(info.get("balance") or 0.0),
+                        equity=float(info.get("equity") or 0.0),
+                        free_margin=float(info.get("free_margin") or 0.0),
+                        leverage=info.get("leverage"),
+                        positions=poss,
+                        bridge_ver="exness-direct-v138",
+                    )
+            except Exception:
+                pass
         cfg = await brk.summary(s)
     text = brk.status_text(cfg)
     try:
@@ -969,7 +988,7 @@ async def cb_positions(cb: CallbackQuery) -> None:
         return
     await cb.answer("Pozitsiyalar olinmoqda...")
     from app.services.broker_exness import ExnessDirectBridge
-    bridge = ExnessDirectBridge(int(cfg["login"]), str(cfg["password"]), str(cfg.get("server") or "Exness-MT5Trial"))
+    bridge = ExnessDirectBridge(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
     poss = await bridge.positions()
     if not poss:
         await cb.message.answer("📂 <b>Brokerda hozircha ochiq pozitsiyalar yo'q.</b>", parse_mode="HTML")
@@ -1005,7 +1024,7 @@ async def cb_test_conn(cb: CallbackQuery) -> None:
     from app.services.broker_exness import check_exness_credentials
     import time
     t0 = time.time()
-    res = await check_exness_credentials(int(cfg["login"]), str(cfg["password"]), str(cfg.get("server") or "Exness-MT5Trial"))
+    res = await check_exness_credentials(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
     elapsed = (time.time() - t0) * 1000
     if res.get("ok"):
         async with async_session_factory() as s:

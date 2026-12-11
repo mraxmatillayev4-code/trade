@@ -27,14 +27,14 @@ _STATE: dict = {"bridge": None, "key": "", "last_report": 0.0}
 
 def _fresh_bridge(cfg: dict) -> ExnessDirectBridge | None:
     global _STATE
-    key = f"{cfg.get('login')}|{cfg.get('password')}|{cfg.get('server')}"
-    if _STATE.get("key") == key and _STATE.get("bridge"):
-        return _STATE["bridge"]
     login = cfg.get("login")
-    password = cfg.get("password")
+    password = brk.get_password(cfg)
     server = cfg.get("server") or "Exness-MT5Trial"
     if not login or not password:
         return None
+    key = f"{login}|{password}|{server}"
+    if _STATE.get("key") == key and _STATE.get("bridge"):
+        return _STATE["bridge"]
     try:
         br = ExnessDirectBridge(int(login), str(password), str(server))
         _STATE = {"bridge": br, "key": key, "last_report": 0.0}
@@ -52,6 +52,8 @@ async def _maybe_report(session, cfg: dict, bridge: ExnessDirectBridge, items_co
         return
     try:
         info = await bridge.account_info()
+        if not info:
+            return
         poss = await bridge.positions()
         await brk.report(
             session, cfg.get("token") or "",

@@ -1,0 +1,429 @@
+"""v138: Exness MT5 to'g'ridan-to'g'ri WebSocket ulanish moduli.
+
+MetaApi va kompyuterda mt5_bridge.py shart emas — bot to'g'ridan-to'g'ri
+Linux/Render muhitidan Exness MT5 WebSocket serverlariga ulanadi.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any
+
+from mt5direct import AsyncMT5Client, RETCODES
+from mt5direct.models import TradeAck, TradeResult
+
+from app.core.logging import get_logger
+from app.services.broker import notify_broker_error
+
+logger = get_logger("broker_exness")
+
+SUCCESS_RETCODES = {0, 1, 10008, 10009, 10011}  # DONE, DONE_PARTIAL, PLACED, OK
+
+
+def normalize_exness_server(val: str, kind: str = "demo") -> str:
+    """Foydalanuvchi kiritgan server nomini Exness formatiga moslashtirish.
+
+    Masalan:
+      '16' -> 'Exness-MT5Trial16' (demo) yoki 'Exness-MT5Real16' (real)
+      'trial16' -> 'Exness-MT5Trial16'
+      'mt5trial16' -> 'Exness-MT5Trial16'
+      'real2' -> 'Exness-MT5Real2'
+      'Exness-MT5Trial16' -> 'Exness-MT5Trial16'
+    """
+    s = (val or "").strip()
+    k = (kind or "demo").lower()
+    if not s:
+        return "Exness-MT5Trial" if k == "demo" else "Exness-MT5Real"
+
+    if s.isdigit():
+        num = int(s)
+        if k == "demo":
+            return "Exness-MT5Trial" if num == 1 else f"Exness-MT5Trial{num}"
+        return "Exness-MT5Real" if num == 1 else f"Exness-MT5Real{num}"
+
+    import re
+    s_clean = s.replace(" ", "").replace("_", "").replace("-", "")
+
+    m_trial = re.search(r"trial(\d+)?", s_clean, re.IGNORECASE)
+    if m_trial:
+        num = m_trial.group(1)
+        return f"Exness-MT5Trial{num}" if num and num != "1" else "Exness-MT5Trial"
+
+    m_real = re.search(r"real(\d+)?", s_clean, re.IGNORECASE)
+    if m_real:
+        num = m_real.group(1)
+        return f"Exness-MT5Real{num}" if num and num != "1" else "Exness-MT5Real"
+
+    if not s.lower().startswith("exness"):
+        prefix = "Exness-MT5Trial" if k == "demo" else "Exness-MT5Real"
+        return f"{prefix}{s}"
+
+    return s
+
+
+async def check_exness_credentials(login: int, password: str, server: str) -> dict:
+    """Tekshirish: ulanish, login va hisob ma'lumotlarini olish."""
+    client = None
+    try:
+        srv = (server or "").strip() or "Exness-MT5Trial"
+        client = AsyncMT5Client.from_server(srv)
+        await asyncio.wait_for(client.connect(), timeout=15.0)
+        await asyncio.wait_for(client.login(int(login), password), timeout=15.0)
+        await asyncio.wait_for(client.init_trading(), timeout=12.0)
+
+        info = None
+        summary = None
+        try:
+            info = await asyncio.wait_for(client.get_account_info(), timeout=10.0)
+        except Exception as e:
+            logger.debug("[EXNESS-TEST] get_account_info: %s", e)
+        try:
+            summary = await asyncio.wait_for(client.get_account_summary(), timeout=10.0)
+        except Exception as e:
+            logger.debug("[EXNESS-TEST] get_account_summary: %s", e)
+
+        bal = float(getattr(info, "balance", 0.0) or getattr(summary, "equity", 0.0) or 0.0)
+        eq = float(getattr(summary, "equity", 0.0) or bal)
+        free_m = float(getattr(summary, "free_margin", 0.0) or bal)
+        lev = int(getattr(info, "leverage", 100) or 100)
+        cur = str(getattr(info, "currency", "USD") or "USD")
+
+        return {
+            "ok": True,
+            "balance": bal,
+            "equity": eq,
+            "free_margin": free_m,
+            "leverage": lev,
+            "currency": cur,
+            "server": srv,
+        }
+    except Exception as exc:
+        msg = str(exc)
+        if "Login failed" in msg or "dd=3" in msg:
+            msg = f"'{srv}' serverida hisob topilmadi yoki savdo paroli noto'g'ri (Server raqami to'g'ri ekanligini tekshiring)."
+        elif "ServerNotFound" in msg:
+            msg = f"'{server}' nomli Exness serveri topilmadi."
+        elif isinstance(exc, asyncio.TimeoutError):
+            msg = f"'{srv}' Exness serveriga ulanish vaqti tugadi (Timeout)."
+        logger.warning("[EXNESS-TEST] xato: %s", exc)
+        return {"ok": False, "error": msg}
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+
+class ExnessDirectBridge:
+    """Exness MT5 to'g'ridan-to'g'ri ulanuvchi savdo ko'prigi."""
+
+    def __init__(self, login: int, password: str, server: str) -> None:
+        self.login = int(login)
+        self.password = str(password)
+        self.server = str(server or "Exness-MT5Trial").strip()
+        self.client: AsyncMT5Client | None = None
+        self._lock = asyncio.Lock()
+        self._last_ping = 0.0
+
+    async def connect(self) -> bool:
+        """Exness serveriga ulanish va tizimga kirish."""
+        async with self._lock:
+            try:
+                if self.client is not None:
+                    try:
+                        self.client.close()
+                    except Exception:
+                        pass
+                self.client = AsyncMT5Client.from_server(self.server)
+                await asyncio.wait_for(self.client.connect(), timeout=20.0)
+                await asyncio.wait_for(self.client.login(self.login, self.password), timeout=20.0)
+                await asyncio.wait_for(self.client.init_trading(), timeout=15.0)
+                # Simvollarni oldindan yuklab olish (XAUUSD -> XAUUSDm / XAUUSDc aniqlash uchun)
+                try:
+                    await asyncio.wait_for(self.client.get_symbols(), timeout=15.0)
+                except Exception as sym_err:
+                    logger.debug("[EXNESS] get_symbols info: %s", sym_err)
+                self._last_ping = time.time()
+                logger.info("[EXNESS] Ulanish muvaffaqiyatli: login=%s server=%s", self.login, self.server)
+                return True
+            except Exception as exc:
+                logger.warning("[EXNESS] Ulanishda xatolik: %s", exc)
+                return False
+
+    async def ensure_connected(self) -> bool:
+        """Aloqa uzilgan bo'lsa qayta tiklaydi."""
+        if self.client and self.client.is_connected:
+            now = time.time()
+            if now - self._last_ping > 60.0:
+                try:
+                    await asyncio.wait_for(self.client.ping(), timeout=5.0)
+                    self._last_ping = now
+                    return True
+                except Exception:
+                    logger.warning("[EXNESS] Ping ishlamadi, qayta ulanmoqda...")
+            else:
+                return True
+        return await self.connect()
+
+    def resolve_symbol(self, symbol: str) -> str:
+        """Exness hisobidagi simvol suffiksini (m, c, +, .a) avtomatik aniqlash."""
+        sym = (symbol or "XAUUSD").strip()
+        if not sym:
+            return "XAUUSD"
+        if not self.client or not hasattr(self.client, "symbol_map"):
+            return sym
+        smap = self.client.symbol_map or {}
+        if sym in smap:
+            return sym
+        upper_map = {k.upper(): k for k in smap.keys()}
+        if sym.upper() in upper_map:
+            return upper_map[sym.upper()]
+        base = sym.upper()
+        # Exness suffikslari
+        for suf in ("M", "C", "+", ".A", ".R", "_I", "K"):
+            cand = base + suf
+            if cand in upper_map:
+                return upper_map[cand]
+        for k, actual in upper_map.items():
+            if k.startswith(base):
+                return actual
+        return sym
+
+    async def account_info(self) -> dict[str, Any]:
+        """Hisob balansi, equity va erkin marja."""
+        if not await self.ensure_connected():
+            return {"balance": 0.0, "equity": 0.0, "free_margin": 0.0, "leverage": 100}
+        try:
+            info = None
+            summary = None
+            try:
+                info = await asyncio.wait_for(self.client.get_account_info(), timeout=8.0)
+            except Exception:
+                pass
+            try:
+                summary = await asyncio.wait_for(self.client.get_account_summary(), timeout=8.0)
+            except Exception:
+                pass
+
+            bal = float(getattr(info, "balance", 0.0) or getattr(summary, "equity", 0.0) or 0.0)
+            eq = float(getattr(summary, "equity", 0.0) or bal)
+            free_m = float(getattr(summary, "free_margin", 0.0) or bal)
+            lev = int(getattr(info, "leverage", 100) or 100)
+            cur = str(getattr(info, "currency", "USD") or "USD")
+
+            return {
+                "balance": bal,
+                "equity": eq,
+                "free_margin": free_m,
+                "leverage": lev,
+                "currency": cur,
+                "server": self.server,
+            }
+        except Exception as exc:
+            logger.warning("[EXNESS] account_info: %s", exc)
+            return {"balance": 0.0, "equity": 0.0, "free_margin": 0.0, "leverage": 100}
+
+    async def positions(self) -> list[dict[str, Any]]:
+        """Ochiq pozitsiyalar ro'yxati."""
+        if not await self.ensure_connected():
+            return []
+        try:
+            raw_pos = await asyncio.wait_for(self.client.get_positions(), timeout=8.0)
+            res = []
+            for p in raw_pos or []:
+                res.append({
+                    "ticket": int(getattr(p, "ticket", 0) or 0),
+                    "symbol": str(getattr(p, "symbol", "") or ""),
+                    "type": "BUY" if getattr(p, "type", 0) == 0 else "SELL",
+                    "lot": float(getattr(p, "volume", 0.0) or 0.0),
+                    "price": float(getattr(p, "price_open", 0.0) or 0.0),
+                    "sl": float(getattr(p, "sl", 0.0) or 0.0),
+                    "tp": float(getattr(p, "tp", 0.0) or 0.0),
+                    "profit": float(getattr(p, "profit", 0.0) or 0.0),
+                    "comment": str(getattr(p, "comment", "") or ""),
+                })
+            return res
+        except Exception as exc:
+            logger.warning("[EXNESS] positions: %s", exc)
+            return []
+
+    async def open_market(self, symbol: str, side: str, lot: float,
+                          sl: float = 0.0, tp: float = 0.0,
+                          comment: str = "SINO") -> dict:
+        """Bozor narxida bitim ochish (BUY yoki SELL)."""
+        if not await self.ensure_connected():
+            return {"ok": False, "error": "Exness serveriga ulanib bo'lmadi"}
+
+        actual_sym = self.resolve_symbol(symbol)
+        is_buy = str(side or "").upper() == "BUY"
+        lot_val = max(0.01, round(float(lot or 0.01), 2))
+        sl_val = float(sl or 0.0)
+        tp_val = float(tp or 0.0)
+        comm = str(comment or "SINO")[:31]
+
+        logger.info("[EXNESS] Buyurtma yuborilmoqda: %s %s %.2f lot (sl=%.2f, tp=%.2f, comm=%s)",
+                    actual_sym, "BUY" if is_buy else "SELL", lot_val, sl_val, tp_val, comm)
+
+        try:
+            if is_buy:
+                outcome = await asyncio.wait_for(
+                    self.client.buy(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
+                    timeout=20.0,
+                )
+            else:
+                outcome = await asyncio.wait_for(
+                    self.client.sell(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
+                    timeout=20.0,
+                )
+        except Exception as exc:
+            logger.warning("[EXNESS] buyurtma xatosi: %s", exc)
+            return {"ok": False, "error": f"Ulanish uzildi: {exc}"}
+
+        if outcome is None:
+            return {"ok": False, "error": "Brokerdan javob kelmadi (timeout)"}
+
+        retcode = int(getattr(outcome, "retcode", -1))
+        retcode_str = getattr(outcome, "retcode_str", "") or RETCODES.get(retcode, str(retcode))
+
+        if retcode in SUCCESS_RETCODES:
+            ticket = int(getattr(outcome, "deal", 0) or getattr(outcome, "order", 0) or 0)
+            price = float(getattr(outcome, "price", 0.0) or 0.0)
+            logger.info("[EXNESS] Bitim muvaffaqiyatli ochildi: ticket=%s price=%.2f", ticket, price)
+            return {"ok": True, "ticket": ticket, "price": price}
+
+        # Xatolik yuz berdi — tahlil qilamiz va Telegramga xabar beramiz
+        acc = await self.account_info()
+        bal = acc.get("balance", 0.0)
+        free_m = acc.get("free_margin", 0.0)
+
+        if retcode == 10019 or "NO_MONEY" in retcode_str or "MARGIN" in retcode_str:
+            err_uz = f"Hisobda mablag' (erkin marja) yetarli emas! Kod: {retcode_str}"
+        elif retcode == 10018 or "MARKET_CLOSED" in retcode_str:
+            err_uz = "Bozor yopiq! (Shanba/Yakshanba yoki sessiya tanaffusi)"
+        elif retcode == 10014 or "INVALID_VOLUME" in retcode_str:
+            err_uz = f"Broker ushbu lot hajmini qabul qilmadi ({lot_val} lot)"
+        elif retcode == 10016 or "INVALID_SLTP" in retcode_str:
+            err_uz = f"Stop-loss ({sl_val}) yoki Take-profit ({tp_val}) darajasi noto'g'ri"
+        elif retcode == 10021 or "OFF_QUOTES" in retcode_str:
+            err_uz = "Bozor kotirovkasi yo'q (Off quotes)"
+        else:
+            err_uz = f"Broker rad etdi: {retcode_str} (kod: {retcode})"
+
+        logger.warning("[EXNESS] Bitim rad etildi: %s", err_uz)
+
+        # Telegramga tezkor ogohlantirish yuborish
+        await notify_broker_error(
+            err_uz,
+            symbol=actual_sym,
+            side="BUY" if is_buy else "SELL",
+            lot=lot_val,
+            balance=bal,
+            free_margin=free_m,
+            login=str(self.login),
+            server=self.server,
+        )
+
+        return {"ok": False, "error": err_uz, "retcode": retcode}
+
+    async def close_position(self, ticket: int, symbol: str, pos_type: str,
+                             lot: float | None = None) -> dict:
+        """Aynan bitta ticket bo'yicha pozitsiyani yopish."""
+        if not await self.ensure_connected():
+            return {"ok": False, "error": "Aloqa yo'q"}
+        try:
+            actual_sym = self.resolve_symbol(symbol)
+            outcome = await asyncio.wait_for(
+                self.client.close_position(actual_sym, ticket, lots=lot, pos_type=pos_type),
+                timeout=15.0,
+            )
+            retcode = int(getattr(outcome, "retcode", -1)) if outcome else -1
+            if retcode in SUCCESS_RETCODES:
+                return {"ok": True, "price": float(getattr(outcome, "price", 0.0) or 0.0)}
+            err = getattr(outcome, "retcode_str", "") or RETCODES.get(retcode, str(retcode))
+            return {"ok": False, "error": f"Yopish rad etildi: {err}"}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def close_by_comment(self, symbol: str, comment: str,
+                               lot: float = 0.0, price: float = 0.0) -> dict:
+        """Izoh bo'yicha pozitsiyalarni yopish (masalan 'SINO Lot1' yoki 'SINO')."""
+        if not await self.ensure_connected():
+            return {"ok": False, "error": "Aloqa yo'q"}
+
+        poss = await self.positions()
+        target_sym = (symbol or "").strip().upper()
+        target_comm = (comment or "").strip()
+
+        matched = []
+        for p in poss:
+            p_sym = str(p.get("symbol") or "").upper()
+            if target_sym and not (target_sym in p_sym or p_sym in target_sym):
+                continue
+            p_comm = str(p.get("comment") or "")
+            if target_comm and (target_comm in p_comm or p_comm.startswith(target_comm)):
+                matched.append(p)
+            elif not target_comm:
+                matched.append(p)
+
+        if not matched:
+            logger.info("[EXNESS] Yopish uchun pozitsiya topilmadi (sym=%s comm=%s)", symbol, comment)
+            return {"ok": True, "closed": 0, "price": 0.0}
+
+        closed_cnt = 0
+        last_px = 0.0
+        for p in matched:
+            t = int(p["ticket"])
+            s = str(p["symbol"])
+            pos_type = str(p["type"])
+            p_vol = float(p.get("lot") or 0.01)
+            close_vol = lot if (lot > 0 and lot <= p_vol) else None
+            res = await self.close_position(t, s, pos_type, lot=close_vol)
+            if res.get("ok"):
+                closed_cnt += 1
+                last_px = float(res.get("price") or last_px)
+
+        return {"ok": True, "closed": closed_cnt, "price": last_px}
+
+    async def modify_sl(self, symbol: str, comment: str,
+                        lot: float = 0.0, sl: float = 0.0) -> dict:
+        """Ochiq pozitsiyaning Stop-Loss darajasini o'zgartirish (masalan Lot2 ni Breakeven ga o'tkazish)."""
+        if not await self.ensure_connected():
+            return {"ok": False, "error": "Aloqa yo'q"}
+
+        poss = await self.positions()
+        target_sym = (symbol or "").strip().upper()
+        target_comm = (comment or "").strip()
+
+        for p in poss:
+            p_sym = str(p.get("symbol") or "").upper()
+            if target_sym and not (target_sym in p_sym or p_sym in target_sym):
+                continue
+            p_comm = str(p.get("comment") or "")
+            if target_comm and (target_comm in p_comm or p_comm.startswith(target_comm)):
+                t = int(p["ticket"])
+                tp_val = float(p.get("tp") or 0.0)
+                try:
+                    outcome = await asyncio.wait_for(
+                        self.client.modify_sl_tp(str(p["symbol"]), t, sl=float(sl), tp=tp_val),
+                        timeout=15.0,
+                    )
+                    retcode = int(getattr(outcome, "retcode", -1)) if outcome else -1
+                    if retcode in SUCCESS_RETCODES:
+                        logger.info("[EXNESS] SL muvaffaqiyatli surildi: ticket=%s sl=%.2f", t, sl)
+                        return {"ok": True}
+                    err = getattr(outcome, "retcode_str", "") or RETCODES.get(retcode, str(retcode))
+                    return {"ok": False, "error": f"Modify rad etildi: {err}"}
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
+
+        return {"ok": False, "error": "Pozitsiya topilmadi"}
+
+    async def close(self) -> None:
+        """Ulanishni yopish."""
+        if self.client:
+            try:
+                self.client.close()
+            except Exception:
+                pass
+            self.client = None

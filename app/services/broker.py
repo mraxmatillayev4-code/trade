@@ -74,9 +74,24 @@ def _enc(pwd: str) -> str:
 
 def _dec(enc: str) -> str:
     try:
-        return base64.b64decode((enc or "").encode()).decode("utf-8")
+        b = base64.b64decode((enc or "").encode())
+        d = b.decode("utf-8")
+        if base64.b64encode(d.encode("utf-8")).decode() == enc:
+            return d
+        return enc
     except Exception:  # noqa: BLE001
+        return enc
+
+
+def get_password(cfg: dict | None) -> str:
+    """Parolni qaytaradi (agar bazada base64 shifrlangan bo'lsa ochib beradi)."""
+    if not cfg:
         return ""
+    raw = str(cfg.get("password") or "")
+    if not raw:
+        return ""
+    dec = _dec(raw)
+    return dec if dec else raw
 
 
 def mask_login(login: str | None) -> str:
