@@ -760,7 +760,8 @@ class SignalTracker:
             _part1_done = False
             try:
                 from sqlalchemy import select
-                from app.database.models.paper import PaperPosition, PaperStatus
+                from app.database.models.paper import PaperPosition
+                from app.core.enums import PaperStatus
                 _p1_done_db = (await session.execute(
                     select(PaperPosition.id).where(
                         PaperPosition.signal_id == signal.id,
@@ -802,7 +803,8 @@ class SignalTracker:
             _part1_done = False
             try:
                 from sqlalchemy import select
-                from app.database.models.paper import PaperPosition, PaperStatus
+                from app.database.models.paper import PaperPosition
+                from app.core.enums import PaperStatus
                 _p1_done_db = (await session.execute(
                     select(PaperPosition.id).where(
                         PaperPosition.signal_id == signal.id,
@@ -827,7 +829,7 @@ class SignalTracker:
                 signal.status = SignalStatus.SL_HIT.value
 
             if _part1_done:
-                _finish_reason = "1-QISM +50 PIP OLINDI, 2-QISM BREAKEVEN"
+                _finish_reason = "1-QISM 50P, 2-QISM BE"
                 _finish_rhint = None
             elif be and not _tp1_reached and not locked:
                 _finish_reason = "BREAKEVEN"
@@ -851,7 +853,8 @@ class SignalTracker:
         try:
             from app.engine.sizing import pip_size as _pip_size_be
             from app.services import lot_settings as _LS
-            from app.database.models.paper import PaperPosition, PaperStatus
+            from app.database.models.paper import PaperPosition
+            from app.core.enums import PaperStatus
             _cfg_parts = await _LS.get_parts_config(session)
             _p1_pips = float(_cfg_parts.get("p1_pips", 50.0))
             _be_enabled = bool(_cfg_parts.get("be_enabled", True))
@@ -1004,7 +1007,8 @@ class SignalTracker:
             _p1_done_db = False
             try:
                 from sqlalchemy import select
-                from app.database.models.paper import PaperPosition, PaperStatus
+                from app.database.models.paper import PaperPosition
+                from app.core.enums import PaperStatus
                 _p1_done_db = (await session.execute(
                     select(PaperPosition.id).where(
                         PaperPosition.signal_id == signal.id,
@@ -1017,7 +1021,7 @@ class SignalTracker:
 
             if _p1_done_db:
                 _close_msg = f"🎯 <b>{no}{signal.symbol}</b> — <b>TP tegdi!</b> 2-qism {_tp_desc} yopildi @ {format_price(_target_tp)}."
-                _fin_reason = "1-QISM +50 PIP, 2-QISM TO'LIQ TP"
+                _fin_reason = "1-QISM 50P, 2-QISM TP"
             else:
                 _close_msg = f"🎯 <b>{no}{signal.symbol}</b> — <b>TP tegdi!</b> Barcha lotlar {_tp_desc} yopildi @ {format_price(_target_tp)}."
                 _fin_reason = "TP"

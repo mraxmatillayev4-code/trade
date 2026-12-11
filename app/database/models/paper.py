@@ -7,6 +7,8 @@ from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
+from app.core.enums import PaperStatus
+
 
 
 def _utcnow() -> datetime:

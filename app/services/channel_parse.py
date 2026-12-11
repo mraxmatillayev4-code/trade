@@ -275,11 +275,10 @@ _CLOSE_NOW = re.compile(
     r"(?!\s*(?:above|below|near|at|in|from|on|over|under)\b)|"
     r"\bclos(?:ed|e)\s+(?:now|all|trades?|positions?|orders?|it)\b|"
     r"\b(?:trade|position|order)s?\s+clos(?:ed|e)\b|"
-    r"\btp\s*hit\b|\bsl\s*hit\b|\binvalid(?:ated)?\b|\boff\s*now\b|"
+    r"\binvalid(?:ated)?\b|\boff\s*now\b|"
     r"\bsignal\s*off\b|\boff\s*qil|\bto'?xtat(?:dik|amiz)?\b|"
     r"\bclose\s*(?:now|all|trade|it)\b|\bsignalni\s*yop|"
-    r"\bishlamaymiz\b|\bclosed\s*(?:in\s*)?(?:profit|loss)\b|"
-    r"\btp\s*olindi\b|\bsl\s*ur(?:di|ildi)\b|بسته|اغلق|\baktivmas\b|"
+    r"\bishlamaymiz\b|بسته|اغلق|\baktivmas\b|"
     r"\baktiv\s*emas\b|\bfaol\s*emas\b)",
     re.I,
 )
@@ -309,7 +308,12 @@ def is_profit_message(text: str | None) -> bool:
 
 
 def is_close_message(text: str | None) -> bool:
-    """Kanal admini bitimni hozir yopdi / tugatdi / natija e'lon qildi."""
+    """Kanal admini bitimni hozir qo'lda yopdi / tugatdi / bekor qildi.
+
+    DIQQAT: Oraliq foyda postlari (+50 pips, +60 pips, 70 pips) hech qachon
+    yopish signali EMAS! Bot o'zining TP va +50 pip Breakeven himoyasiga ega.
+    Faqat haqiqiy yopish buyruqlari ('yopamiz', 'close now', 'exit', 'cancel') yopadi.
+    """
     raw = _norm_uc(str(text or ""))
     if not raw.strip():
         return False
@@ -318,9 +322,10 @@ def is_close_message(text: str | None) -> bool:
         return False
     if any(raw.startswith(p) for p in ("📏", "🔢", "📦", "🛡", "🎯", "⚙️", "🎚", "⬅️")):
         return False
-    if _CLOSE_NOW.search(raw):
-        return True
+    # Oraliq foyda / pips e'lonlari hech qachon yopish emas!
     if _PROFIT_NOW.search(raw):
+        return False
+    if _CLOSE_NOW.search(raw):
         return True
     if _YOPAMIZ.search(raw) and not _CLOSE_COND.search(raw):
         return True
