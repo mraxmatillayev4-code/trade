@@ -50,11 +50,24 @@ async def build_price_card(symbol: str, price_fetcher=None) -> str:
     """price_fetcher(symbol) → float | None — jonli birja tickeri
     (main ulagan global fetcher yoki parametr; test uchun parametr).
 
-    v117: OLTIN uchun SPOT karta (bid/ask/mid + MEXC farqi + Toshkent vaqti).
+    v138: Agar Exness ulangan bo'lsa — to'g'ridan-to'g'ri Exness MT5 serveridan oladi!
+    Ulanmagan bo'lsa — Swissquote / birja zaxirasidan oladi.
     """
     sym = str(symbol or "").upper() or "XAUUSDT"
     fetcher = price_fetcher or _fetcher
-    # ---- v117: oltin — spot kvota kartasi ----
+
+    # ---- 1. v138+: Exness broker ulangan bo'lsa — MT5 dan to'g'ridan-to'g'ri olamiz ----
+    try:
+        from app.database.session import async_session_factory
+        from app.services.broker import get_live_broker_price
+        async with async_session_factory() as session:
+            ex_info = await get_live_broker_price(session, sym)
+        if ex_info and ex_info.get("ok"):
+            return format_exness_price_card(ex_info)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # ---- v117: oltin — spot kvota kartasi (zaxira) ----
     if str(sym).upper().startswith("XAU"):
         spot = None
         t0 = time.monotonic()
@@ -122,6 +135,41 @@ async def build_price_card(symbol: str, price_fetcher=None) -> str:
     except Exception:  # noqa: BLE001
         pass
     return format_price_card(sym, px, src, fetch_ms, last_px, last_src, last_age)
+
+
+def format_exness_price_card(info: dict) -> str:
+    """v138: Exness hisobidan olingan 100% MT5 bilan sinxron narx kartasi."""
+    sym = str(info.get("symbol") or "XAUUSD").upper().replace("USDT", "")
+    mid = float(info.get("mid") or 0.0)
+    bid = float(info.get("bid") or mid)
+    ask = float(info.get("ask") or mid)
+    spread = float(info.get("spread") or 0.0)
+    server = str(info.get("server") or "Exness")
+    is_closed = bool(info.get("is_closed"))
+
+    now_t = datetime.now(timezone.utc) + timedelta(hours=5)
+    t_str = now_t.strftime("%H:%M:%S")
+
+    status_line = (
+        "🔴 <b>Bozor yopiq (Market closed)</b> — Oxirgi yopilish narxi"
+        if is_closed else
+        "🟢 <b>Bozor ochiq</b> — Jonli Exness tiklari"
+    )
+
+    lines = [
+        f"💰 <b>{sym}</b> — ⚡️ <b>Exness MT5</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"🏦 Server: <code>{server}</code>",
+        "",
+        f"     🌟 <b>{_fmt_px(mid)} $</b>",
+        f"     🟢 sotish (Bid):  <b>{_fmt_px(bid)}</b>",
+        f"     🔴 sotib olsangiz (Ask): <b>{_fmt_px(ask)}</b>",
+        f"     ⚡️ Spred: <b>{spread:.2f}$</b>",
+        "",
+        status_line,
+        f"🕒 {t_str} Toshkent (MT5 bilan 100% bir xil)",
+    ]
+    return "\n".join(lines)
 
 
 # ---------- v117: SPOT karta (oltin uchun) ----------

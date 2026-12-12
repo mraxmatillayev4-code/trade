@@ -193,6 +193,49 @@ class ExnessDirectBridge:
                 return actual
         return sym
 
+    async def get_price(self, symbol: str = "XAUUSD") -> dict[str, Any] | None:
+        """Exness hisobidan oxirgi / jonli narxni oladi (sham yoki bozor tiklari)."""
+        if not await self.ensure_connected():
+            return None
+        real_sym = self.resolve_symbol(symbol)
+        try:
+            candles = await asyncio.wait_for(
+                self.client.get_candles(real_sym, timeframe="M1", count=2),
+                timeout=6.0,
+            )
+            if not candles:
+                return None
+            last = candles[-1]
+            close_px = float(last.close)
+            spread = int(getattr(last, "spread", 20) or 20)
+            digits = 2
+            if hasattr(self.client, "symbol_map") and real_sym in self.client.symbol_map:
+                s_obj = self.client.symbol_map[real_sym]
+                digits = int(getattr(s_obj, "digits", 2) or 2)
+            point = 10 ** (-digits)
+            spread_dollar = round(spread * point, digits)
+            bid = round(close_px, digits)
+            ask = round(close_px + spread_dollar, digits)
+            mid = round((bid + ask) / 2.0, digits)
+            now = time.time()
+            candle_age = now - float(last.time)
+            is_closed = candle_age > 12 * 3600
+            return {
+                "ok": True,
+                "symbol": real_sym,
+                "bid": bid,
+                "ask": ask,
+                "mid": mid,
+                "spread": spread_dollar,
+                "time": last.time,
+                "is_closed": is_closed,
+                "server": self.server,
+                "src": f"Exness ({self.server})",
+            }
+        except Exception as exc:
+            logger.warning("[EXNESS] get_price xatosi (%s): %s", real_sym, exc)
+            return None
+
     async def account_info(self) -> dict[str, Any]:
         """Hisob balansi, equity va erkin marja."""
         if not await self.ensure_connected():

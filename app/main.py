@@ -663,6 +663,14 @@ class Application:
 
             async def _pxf116(sym):
                 try:
+                    try:
+                        from app.services.broker import get_live_broker_price
+                        async with _asf116() as _bsess:
+                            bpx = await get_live_broker_price(_bsess, sym)
+                        if bpx and float(bpx.get("mid") or 0.0) > 0:
+                            return float(bpx["mid"])
+                    except Exception:  # noqa: BLE001
+                        pass
                     if needs_mexc(sym):
                         from app.market import spot_quote as _SQ117
                         spx = await _SQ117.fetch_mid()

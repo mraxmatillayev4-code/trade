@@ -354,6 +354,26 @@ def status_text(cfg: dict | None) -> str:
     return "\n".join(lines)
 
 
+async def get_live_broker_price(session: AsyncSession, symbol: str = "XAUUSD") -> dict | None:
+    """v138+: Agar Exness broker ulangan bo'lsa, undan jonli/oxirgi narxni oladi."""
+    import asyncio
+    cfg = await load_cfg(session)
+    if not is_exness(cfg) or not is_ready(cfg):
+        return None
+    try:
+        from app.services.broker_exness_exec import _STATE
+        bridge = None
+        if _STATE.get("bridge") and _STATE["bridge"].client and _STATE["bridge"].client.is_connected:
+            bridge = _STATE["bridge"]
+        else:
+            from app.services.broker_exness import ExnessDirectBridge
+            bridge = ExnessDirectBridge(int(cfg["login"]), get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
+        return await asyncio.wait_for(bridge.get_price(symbol), timeout=5.0)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[BRK] get_live_broker_price: %s", exc)
+        return None
+
+
 # ------------------------------------------------------------------ navbat
 async def _load_out(session: AsyncSession) -> dict:
     data = await _load(session, OUT_COMPONENT)
