@@ -368,9 +368,9 @@ async def get_live_broker_price(session: AsyncSession, symbol: str = "XAUUSD") -
         else:
             from app.services.broker_exness import ExnessDirectBridge
             bridge = ExnessDirectBridge(int(cfg["login"]), get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
-        return await asyncio.wait_for(bridge.get_price(symbol), timeout=5.0)
+        return await asyncio.wait_for(bridge.get_price(symbol), timeout=12.0)
     except Exception as exc:  # noqa: BLE001
-        logger.debug("[BRK] get_live_broker_price: %s", exc)
+        logger.warning("[BRK] get_live_broker_price xatosi: %s", exc)
         return None
 
 

@@ -139,20 +139,27 @@ class ExnessDirectBridge:
                     except Exception:
                         pass
                 self.client = AsyncMT5Client.from_server(self.server)
-                await asyncio.wait_for(self.client.connect(), timeout=20.0)
-                await asyncio.wait_for(self.client.login(self.login, self.password), timeout=20.0)
-                await asyncio.wait_for(self.client.init_trading(), timeout=15.0)
-                # Simvollarni oldindan yuklab olish (XAUUSD -> XAUUSDm / XAUUSDc aniqlash uchun)
+                await asyncio.wait_for(self.client.connect(), timeout=15.0)
+                await asyncio.wait_for(self.client.login(self.login, self.password), timeout=15.0)
+                await asyncio.wait_for(self.client.init_trading(), timeout=10.0)
+                # Simvollarni fonda yuklab olish (connect ni kechiktirmaslik uchun)
                 try:
-                    await asyncio.wait_for(self.client.get_symbols(), timeout=15.0)
-                except Exception as sym_err:
-                    logger.debug("[EXNESS] get_symbols info: %s", sym_err)
+                    asyncio.create_task(self._fetch_symbols_bg())
+                except Exception:
+                    pass
                 self._last_ping = time.time()
                 logger.info("[EXNESS] Ulanish muvaffaqiyatli: login=%s server=%s", self.login, self.server)
                 return True
             except Exception as exc:
                 logger.warning("[EXNESS] Ulanishda xatolik: %s", exc)
                 return False
+
+    async def _fetch_symbols_bg(self) -> None:
+        try:
+            if self.client:
+                await asyncio.wait_for(self.client.get_symbols(), timeout=12.0)
+        except Exception:
+            pass
 
     async def ensure_connected(self) -> bool:
         """Aloqa uzilgan bo'lsa qayta tiklaydi."""
@@ -173,68 +180,77 @@ class ExnessDirectBridge:
         """Exness hisobidagi simvol suffiksini (m, c, +, .a) avtomatik aniqlash."""
         sym = (symbol or "XAUUSD").strip()
         if not sym:
-            return "XAUUSD"
-        if not self.client or not hasattr(self.client, "symbol_map"):
-            return sym
-        smap = self.client.symbol_map or {}
-        if sym in smap:
-            return sym
-        upper_map = {k.upper(): k for k in smap.keys()}
-        if sym.upper() in upper_map:
-            return upper_map[sym.upper()]
-        base = sym.upper()
-        # Exness suffikslari
-        for suf in ("M", "C", "+", ".A", ".R", "_I", "K"):
-            cand = base + suf
-            if cand in upper_map:
-                return upper_map[cand]
-        for k, actual in upper_map.items():
-            if k.startswith(base):
-                return actual
-        return sym
+            return "XAUUSDm"
+        clean = sym.replace("/", "").replace("_", "").upper()
+        if clean.endswith("USDT"):
+            clean = clean[:-1]
+        if self.client and hasattr(self.client, "symbol_map") and self.client.symbol_map:
+            smap = self.client.symbol_map
+            upper_map = {k.upper(): k for k in smap.keys()}
+            if clean in upper_map:
+                return upper_map[clean]
+            for suf in ("M", "C", "+", ".A", ".R", "_I", "K"):
+                cand = clean + suf
+                if cand in upper_map:
+                    return upper_map[cand]
+            for k, actual in upper_map.items():
+                if k.startswith(clean):
+                    return actual
+            return clean
+        if clean == "XAUUSD":
+            return "XAUUSDm"
+        return clean
 
     async def get_price(self, symbol: str = "XAUUSD") -> dict[str, Any] | None:
         """Exness hisobidan oxirgi / jonli narxni oladi (sham yoki bozor tiklari)."""
         if not await self.ensure_connected():
             return None
-        real_sym = self.resolve_symbol(symbol)
-        try:
-            candles = await asyncio.wait_for(
-                self.client.get_candles(real_sym, timeframe="M1", count=2),
-                timeout=6.0,
-            )
-            if not candles:
-                return None
-            last = candles[-1]
-            close_px = float(last.close)
-            spread = int(getattr(last, "spread", 20) or 20)
-            digits = 2
-            if hasattr(self.client, "symbol_map") and real_sym in self.client.symbol_map:
-                s_obj = self.client.symbol_map[real_sym]
-                digits = int(getattr(s_obj, "digits", 2) or 2)
-            point = 10 ** (-digits)
-            spread_dollar = round(spread * point, digits)
-            bid = round(close_px, digits)
-            ask = round(close_px + spread_dollar, digits)
-            mid = round((bid + ask) / 2.0, digits)
-            now = time.time()
-            candle_age = now - float(last.time)
-            is_closed = candle_age > 12 * 3600
-            return {
-                "ok": True,
-                "symbol": real_sym,
-                "bid": bid,
-                "ask": ask,
-                "mid": mid,
-                "spread": spread_dollar,
-                "time": last.time,
-                "is_closed": is_closed,
-                "server": self.server,
-                "src": f"Exness ({self.server})",
-            }
-        except Exception as exc:
-            logger.warning("[EXNESS] get_price xatosi (%s): %s", real_sym, exc)
-            return None
+
+        clean = (symbol or "XAUUSD").replace("/", "").replace("_", "").upper()
+        if clean.endswith("USDT"):
+            clean = clean[:-1]
+
+        candidates = [clean + "m", clean, clean + "c", clean + "+"]
+        if clean == "XAUUSD":
+            candidates = ["XAUUSDm", "XAUUSD", "XAUUSDc", "XAUUSD+"]
+
+        for s_cand in candidates:
+            try:
+                candles = await asyncio.wait_for(
+                    self.client.get_candles(s_cand, timeframe="M1", count=2),
+                    timeout=5.0,
+                )
+                if candles:
+                    last = candles[-1]
+                    close_px = float(last.close)
+                    if close_px <= 0:
+                        continue
+                    spread = int(getattr(last, "spread", 20) or 20)
+                    digits = 2
+                    point = 0.01
+                    spread_dollar = round(spread * point, digits)
+                    bid = round(close_px, digits)
+                    ask = round(close_px + spread_dollar, digits)
+                    mid = round((bid + ask) / 2.0, digits)
+                    now = time.time()
+                    candle_age = now - float(last.time)
+                    is_closed = candle_age > 12 * 3600
+                    return {
+                        "ok": True,
+                        "symbol": s_cand,
+                        "bid": bid,
+                        "ask": ask,
+                        "mid": mid,
+                        "spread": spread_dollar,
+                        "time": last.time,
+                        "is_closed": is_closed,
+                        "server": self.server,
+                        "src": f"Exness ({self.server})",
+                    }
+            except Exception as exc:
+                logger.debug("[EXNESS] get_price candidate %s xato: %s", s_cand, exc)
+                continue
+        return None
 
     async def account_info(self) -> dict[str, Any]:
         """Hisob balansi, equity va erkin marja."""
