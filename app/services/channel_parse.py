@@ -671,17 +671,76 @@ def bare_now(text: str | None) -> ParsedSignal | None:
     )
 
 
+def _pre_normalize_signal_text(text: str | None) -> str:
+    """v138: Raqamlarga yopishgan 'sell/buy' so'zlari va Kirillcha kalit so'zlarni tuzatish."""
+    if not text:
+        return ""
+    t = str(text)
+    t = re.sub(r"(\d)(sell|buy|селл|бай|zone|зона)", r"\1 \2", t, flags=re.IGNORECASE)
+    t = re.sub(r"(sell|buy|селл|бай|zone|зона)(\d)", r"\1 \2", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bселл\b", "sell", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bбай\b", "buy", t, flags=re.IGNORECASE)
+    t = re.sub(r"\bзона\b", "zone", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b[тТ][пП]\b", "TP", t)
+    t = re.sub(r"\b[сС][лЛ]\b", "SL", t)
+    return t
+
+
+def _apply_auto_sl_if_missing(p: ParsedSignal | None) -> ParsedSignal | None:
+    """v138: Agar signalda TP bor, lekin Stop Loss (SL) aytilmagan bo'lsa:
+    3-yechim: 1:3 Risk-to-Reward tamoyili asosida avtomatik xavfsiz Stop Loss hisoblanadi.
+    SL masofasi = TP1 masofasining 1/3 qismi (20 pipdan kam emas, 80 pipdan ko'p emas).
+    Zona bo'lsa — zona chegarasidan kamida 20 pip narida bo'lishi ta'minlanadi.
+    """
+    if not p or (p.sl is not None and float(p.sl) > 0):
+        return p
+    entry = p.entry
+    if entry is None and (p.zone_low and p.zone_high):
+        entry = (p.zone_low + p.zone_high) / 2.0
+        p.entry = entry
+    if entry is None or entry <= 0:
+        return p
+    tp1 = p.tp or (p.tps[0] if p.tps else None)
+    if tp1 is None or float(tp1) <= 0:
+        return p
+    tp1 = float(tp1)
+    dist = abs(entry - tp1)
+    if dist <= 0:
+        return p
+    sl_dist = dist / 3.0
+    if entry > 500:
+        sl_dist = max(2.0, min(8.0, sl_dist))
+        min_zone_buf = 2.0
+    else:
+        sl_dist = max(0.0020, min(0.0080, sl_dist))
+        min_zone_buf = 0.0020
+    d = (p.direction or "BUY").upper()
+    if d == "SELL":
+        base_sl = entry + sl_dist
+        if p.zone_high and p.zone_high > 0:
+            base_sl = max(base_sl, float(p.zone_high) + min_zone_buf)
+        p.sl = round(base_sl, 2 if entry > 500 else 5)
+    else:
+        base_sl = entry - sl_dist
+        if p.zone_low and p.zone_low > 0:
+            base_sl = min(base_sl, float(p.zone_low) - min_zone_buf)
+        p.sl = round(base_sl, 2 if entry > 500 else 5)
+    return p
+
+
 def parse_signal(text: str | None) -> ParsedSignal | None:
     """Matn/OCR dan signal. Reklama (ikkala yo'nalish, juftlik yo'q) → None.
 
     v115: darajali format topilmasa (entry/SL/TP/zona yo'q) —
     "buy now"/"sell now" (BARE) ga tushadi.
     """
-    p = _parse_levels_full(text)
+    cleaned = _pre_normalize_signal_text(text)
+    p = _parse_levels_full(cleaned)
     if p is not None and (p.entry or p.sl or p.tp or p.tps
                           or p.zone_low or p.zone_high):
+        p = _apply_auto_sl_if_missing(p)
         return p
-    b = bare_now(text)
+    b = bare_now(cleaned)
     if b is not None:
         return b
     return p

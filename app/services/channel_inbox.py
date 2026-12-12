@@ -1959,6 +1959,14 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         except Exception as _b115:  # noqa: BLE001
             logger.warning("[CH] v115 bare sl: %s", _b115)
 
+    # ============ v138: SL aytilmagan bo'lsa — 1:3 Auto-SL ============
+    if getattr(parsed, "sl", None) is None and (getattr(parsed, "tp", None) or getattr(parsed, "tps", None)):
+        try:
+            from app.services.channel_parse import _apply_auto_sl_if_missing
+            parsed = _apply_auto_sl_if_missing(parsed)
+        except Exception as _sl_err:
+            logger.warning("[CH] auto-sl xatosi: %s", _sl_err)
+
     # ============ v109: FAQAT ANIQ ENTRY+SL — yangi user qoidasi ============
     # SL aytilmagan / teskari / nosog'lom — SIGNAL EMAS (hisobga yozilmaydi).
     # TP aytilgan bo'lsa — HAMMASI (≤5), 2 lot ham OXIRGI TP da yopiladi;
