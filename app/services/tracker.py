@@ -829,8 +829,8 @@ class SignalTracker:
                 word = "🔒 +4R qulfda yopildi (momentum so'ndi)"
                 _icon = "🛑"
             elif _part1_done:
-                word = f"🛡 2-qism zararsiz stopda yopildi (Breakeven 0.00$)"
-                _icon = "🔵"
+                word = f"🛡 2-qism foydali zararsiz stopda (+10 pip) yopildi"
+                _icon = "🟢"
             elif _tp1_reached:
                 word = "🔒 TP1 stopda yopildi (foyda qulflangan)"
                 _icon = "🔒"
@@ -882,8 +882,8 @@ class SignalTracker:
                 signal.status = SignalStatus.SL_HIT.value
 
             if _part1_done:
-                _finish_reason = "1-QISM 50P, 2-QISM BE"
-                _finish_rhint = None
+                _finish_reason = "1-QISM 50P, 2-QISM +10P"
+                _finish_rhint = 0.2
             elif be and not _tp1_reached and not locked:
                 _finish_reason = "BREAKEVEN"
                 _finish_rhint = 0.0
@@ -936,20 +936,24 @@ class SignalTracker:
                                 logger.error("[TRACKER] 1-qism fill: %s", _exc_f)
 
                     _be_moved = False
+                    # v138 (USER TALABI): Stopni kirish narxining o'ziga emas, +10 pip foydaga surish!
+                    _pip_val_10 = 10.0 * float(_pip_size_be(signal.symbol or "XAUUSD") or 0.1)
+                    _be_sl = round(_ent_val + _pip_val_10, 2 if _ent_val > 500 else 5) if buy else round(_ent_val - _pip_val_10, 2 if _ent_val > 500 else 5)
+
                     if _be_enabled and p2_open:
                         for p in p2_open:
                             if not getattr(p, "sl_moved_to_be", False):
                                 _cur_sl = float(p.sl or signal.sl or 0.0)
-                                if (buy and _cur_sl < _ent_val) or ((not buy) and _cur_sl > _ent_val):
-                                    p.sl = _ent_val
+                                if (buy and _cur_sl < _be_sl) or ((not buy) and _cur_sl > _be_sl):
+                                    p.sl = _be_sl
                                     p.sl_moved_to_be = True
                                     p.stage = 11
                                     _be_moved = True
 
                     if _p1_closed_now or _be_moved:
                         await session.commit()
-                        logger.info("[TRACKER] #%s 1-qism yopildi (%d lot, +%.2f$) / 2-qism BE surildi: SL = %.2f",
-                                    signal.id, len(_p1_closed_now), _p1_money_made, _ent_val)
+                        logger.info("[TRACKER] #%s 1-qism yopildi (%d lot, +%.2f$) / 2-qism BE (+10p) surildi: SL = %.2f",
+                                    signal.id, len(_p1_closed_now), _p1_money_made, _be_sl)
                         if notifier:
                             no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
                             _adm_uid = _get_admin_uid(_p1_closed_now or p2_open)
@@ -966,12 +970,12 @@ class SignalTracker:
                             _l2 = round(float(_own_p2[0].qty_total or 0.0) / 100.0, 2) if _own_p2 else 0.01
                             _own_money = sum(abs(_fill_p1_px - _ent_val) * float(p.qty_total or 0.0) for p in _own_p1) if _p1_closed_now else 0.0
 
-                            _be_msg = f"\n   🛡 2-qism ({_c2} ta {_l2:,.2f} lot) Stop Loss'i kirish narxiga (<b>zararsizga</b>) surildi: {format_price(_ent_val)}." if _be_moved else ""
+                            _be_msg = f"\n   🛡 2-qism ({_c2} ta {_l2:,.2f} lot) Stop Loss'i <b>foydali zararsizga (+10 pip)</b> surildi: {format_price(_be_sl)}." if _be_moved else ""
                             await notifier.send_event(
                                 f"🎯 <b>{no}{signal.symbol}</b> — <b>+{_p1_pips:,.0f} pipda 1-qism yopildi!</b>\n"
                                 f"   💵 Naqd foyda: <b>{_c1} ta {_l1:,.2f} lot (+{_own_money:,.2f}$)</b>"
                                 f"{_be_msg}\n"
-                                f"   Bitim endi 100% xavfsiz (orqaga qaytsa ham zarar bo'lmaydi)!"
+                                f"   Bitim endi 100% xavfsiz (orqaga qaytsa ham +10 pip kafolatlangan foyda bilan yopiladi)!"
                             )
                         # v125: broker lot1 close & lot2 modify enqueue
                         if _p1_closed_now:
@@ -994,7 +998,7 @@ class SignalTracker:
                                     await _brk.enqueue(
                                         session, "MODIFY", symbol=str(getattr(signal, "symbol", "") or ""),
                                         side=str(getattr(signal, "direction", "") or "BUY"),
-                                        sl=float(_ent_val), comment="SINO Lot2 BE",
+                                        sl=float(_be_sl), comment="SINO Lot2 BE+10P",
                                         signal_id=int(getattr(signal, "id", 0) or 0))
                             except Exception as _b_err:
                                 logger.warning("[BRK] BE modify: %s", _b_err)
