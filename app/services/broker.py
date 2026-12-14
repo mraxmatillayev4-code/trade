@@ -189,6 +189,16 @@ async def save_cfg_exness(session: AsyncSession, *, kind: str, login: str | int,
     """v138: Exness (bulut / MT5 Direct) ma'lumotlarini saqlaydi."""
     old = await load_cfg(session)
     k = (kind or "demo").lower()
+    if not user_id:
+        try:
+            from app.core.config import get_settings
+            stg = get_settings()
+            for a in (stg.admin_id_list or []):
+                if str(a).isdigit() and int(a) > 0:
+                    user_id = int(a)
+                    break
+        except Exception:
+            pass
     cfg = {
         "provider": "exness",
         "kind": k if k in KINDS else "demo",
@@ -281,9 +291,20 @@ async def save_cfg_metaapi(session: AsyncSession, *, kind: str, api_token: str,
 
 def owner_id(cfg: dict | None) -> int:
     try:
-        return int((cfg or {}).get("user_id") or 0)
+        uid = int((cfg or {}).get("user_id") or 0)
+        if uid > 0:
+            return uid
     except (TypeError, ValueError):
-        return 0
+        pass
+    try:
+        from app.core.config import get_settings
+        stg = get_settings()
+        for a in (stg.admin_id_list or []):
+            if str(a).isdigit() and int(a) > 0:
+                return int(a)
+    except Exception:
+        pass
+    return 0
 
 
 def link_state(cfg: dict | None) -> str:

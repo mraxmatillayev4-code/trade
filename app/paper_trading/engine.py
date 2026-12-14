@@ -256,9 +256,11 @@ class PaperEngine:
         if not brk.is_ready(cfg):
             return
         owner = brk.owner_id(cfg)
-        if not owner or owner not in [int(u) for u in (user_ids or [])]:
-            return
+        if not owner and user_ids:
+            owner = int(user_ids[0])
         lots = await self.open_positions(session, user_id=owner, signal_id=signal.id)
+        if not lots and user_ids:
+            lots = await self.open_positions(session, user_id=int(user_ids[0]), signal_id=signal.id)
         if not lots:
             return
         # v125 (xato tuzatilgan): lotga TPy ALNING — ilgari 2 lotga ham OXIRGI TP
@@ -439,7 +441,10 @@ class PaperEngine:
         hajmi bir xil bo'lganida lot-match adashishi mumkin edi)."""
         from app.services import broker as brk
         cfg = await brk.load_cfg(session)
-        if not brk.is_ready(cfg) or brk.owner_id(cfg) != int(user_id or 0):
+        if not brk.is_ready(cfg):
+            return
+        owner = brk.owner_id(cfg)
+        if owner and owner != int(user_id or 0):
             return
         _tag = "Lot1" if int(getattr(pos, "stage", 0) or 0) < 10 else "Lot2"
         await brk.enqueue(session, "CLOSE", symbol=pos.symbol, side=pos.direction,

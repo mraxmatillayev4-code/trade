@@ -83,6 +83,24 @@ def _is_runner(p) -> bool:
     return int(getattr(p, "stage", 0) or 0) >= 10
 
 
+def _get_admin_uid(positions=None) -> int | None:
+    """v138: Telegram bildirishnomalarida boshqa test/user hisoblarini aralashtirmaslik."""
+    try:
+        from app.core.config import get_settings
+        stg = get_settings()
+        for a in (stg.admin_id_list or []):
+            if str(a).isdigit() and int(a) > 0:
+                return int(a)
+    except Exception:
+        pass
+    if positions:
+        try:
+            return int(positions[0].user_id)
+        except Exception:
+            pass
+    return None
+
+
 class SignalTracker:
     def __init__(self, paper_engine: PaperEngine, settings: Settings) -> None:
         self._paper = paper_engine
@@ -790,8 +808,13 @@ class SignalTracker:
                 word = "🛡 Zararsizga surilgan stopda yopildi (Breakeven 0.00$)"
                 _icon = "🔵"
             no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
+            _adm_uid = _get_admin_uid(sl_closed)
+            _my_sl_closed = [p for p in sl_closed if p.user_id == _adm_uid] if _adm_uid else sl_closed
+            if not _my_sl_closed:
+                _my_sl_closed = sl_closed
+
             await notifier.send_event(
-                f"{_icon} <b>{no}{signal.symbol}</b> — {word} ({len(sl_closed)} lot) "
+                f"{_icon} <b>{no}{signal.symbol}</b> — {word} ({len(_my_sl_closed)} lot) "
                 f"@ {format_price(sl_closed[0].sl)}"
                 + ("  · Lot 2 shartiga muvofiq: 4R dan past bo'lmadi." if locked else "")
             )
@@ -899,18 +922,40 @@ class SignalTracker:
                                     signal.id, len(_p1_closed_now), _p1_money_made, _ent_val)
                         if notifier:
                             no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
-                            _c1 = len(_p1_closed_now)
-                            _l1 = round(float(_p1_closed_now[0].qty_total or 0.0) / 100.0, 2) if _p1_closed_now else 0.01
-                            _c2 = len(p2_open)
-                            _l2 = round(float(p2_open[0].qty_total or 0.0) / 100.0, 2) if p2_open else 0.01
+                            _adm_uid = _get_admin_uid(_p1_closed_now or p2_open)
+                            _own_p1 = [p for p in _p1_closed_now if p.user_id == _adm_uid] if _adm_uid else _p1_closed_now
+                            if not _own_p1:
+                                _own_p1 = _p1_closed_now
+                            _own_p2 = [p for p in p2_open if p.user_id == _adm_uid] if _adm_uid else p2_open
+                            if not _own_p2:
+                                _own_p2 = p2_open
+
+                            _c1 = len(_own_p1)
+                            _l1 = round(float(_own_p1[0].qty_total or 0.0) / 100.0, 2) if _own_p1 else 0.01
+                            _c2 = len(_own_p2)
+                            _l2 = round(float(_own_p2[0].qty_total or 0.0) / 100.0, 2) if _own_p2 else 0.01
+                            _own_money = sum(abs(_fill_p1_px - _ent_val) * float(p.qty_total or 0.0) for p in _own_p1) if _p1_closed_now else 0.0
+
                             _be_msg = f"\n   🛡 2-qism ({_c2} ta {_l2:,.2f} lot) Stop Loss'i kirish narxiga (<b>zararsizga</b>) surildi: {format_price(_ent_val)}." if _be_moved else ""
                             await notifier.send_event(
                                 f"🎯 <b>{no}{signal.symbol}</b> — <b>+{_p1_pips:,.0f} pipda 1-qism yopildi!</b>\n"
-                                f"   💵 Naqd foyda: <b>{_c1} ta {_l1:,.2f} lot (+{_p1_money_made:,.2f}$)</b>"
+                                f"   💵 Naqd foyda: <b>{_c1} ta {_l1:,.2f} lot (+{_own_money:,.2f}$)</b>"
                                 f"{_be_msg}\n"
                                 f"   Bitim endi 100% xavfsiz (orqaga qaytsa ham zarar bo'lmaydi)!"
                             )
-                        # v125: broker modify enqueue
+                        # v125: broker lot1 close & lot2 modify enqueue
+                        if _p1_closed_now:
+                            try:
+                                from app.services import broker as _brk
+                                _cfg_b = await _brk.load_cfg(session)
+                                if _brk.is_ready(_cfg_b):
+                                    await _brk.enqueue(
+                                        session, "CLOSE", symbol=str(getattr(signal, "symbol", "") or ""),
+                                        comment="SINO Lot1",
+                                        signal_id=int(getattr(signal, "id", 0) or 0))
+                            except Exception as _b_err:
+                                logger.warning("[BRK] Lot1 close: %s", _b_err)
+
                         if _be_moved:
                             try:
                                 from app.services import broker as _brk
