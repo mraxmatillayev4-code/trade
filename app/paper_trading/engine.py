@@ -263,23 +263,32 @@ class PaperEngine:
             lots = await self.open_positions(session, user_id=int(user_ids[0]), signal_id=signal.id)
         if not lots:
             return
-        # v125 (xato tuzatilgan): lotga TPy ALNING — ilgari 2 lotga ham OXIRGI TP
-        # (tp3=_last_tp) yozilib, Lot1 TP1 da yopilmay qotardi va real natija
-        # kabaday farq qilardi. Endi: Lot1 → TP1, Lot2 → TP2 (yagona TP bo'lsa ikkalasi ham).
-        try:
-            from app.engine.risk import norm_safe_targets as _NST125
-            _t1_125, _t2_125 = _NST125(signal)
-        except Exception:  # noqa: BLE001
-            _t1_125, _t2_125 = float(getattr(signal, "tp1", 0) or 0), 0.0
-        if _t1_125 <= 0:
-            _t1_125 = float(getattr(signal, "tp1", 0) or 0)
-        if _t2_125 <= 0:
-            _t2_125 = _t1_125
+        # v125/v138: Lot 1 va Lot 2 uchun ALOHIDA TP qo'yish:
+        # Lot 1 → sozlamadagi oraliq TP (+30 yoki +50 pip) to'g'ridan-to'g'ri serverga!
+        # Lot 2 → kanal aytgan oxirgi uzoq TP (masalan 3,717.40) serverga!
+        from app.engine.risk import last_tp_of_signal as _LT109
+        from app.engine.sizing import pip_size as _pip_size_fn
+        from app.services import lot_settings as _LS
+
+        _cfg_parts = await _LS.get_parts_config(session, owner)
+        _p1_pips = float(_cfg_parts.get("p1_pips", 50.0) or 50.0)
+        _pip_sz = _pip_size_fn(signal.symbol)
+        _is_buy = str(signal.direction or "").upper() == "BUY"
+        _ent_val = float(signal.entry or 0.0)
+        _p1_target = round(_ent_val + _p1_pips * _pip_sz, 2) if _is_buy else round(_ent_val - _p1_pips * _pip_sz, 2)
+        _final_tp = float(_LT109(signal) or getattr(signal, "tp1", 0.0) or 0.0)
+
         for pos in lots:
             tag = "Lot1" if int(getattr(pos, "stage", 0) or 0) < 10 else "Lot2"
-            tp_lot = _t1_125 if tag == "Lot1" else _t2_125
-            if tag == "Lot1" and float(getattr(pos, "tp1", 0.0) or 0.0) > 0:
-                tp_lot = float(pos.tp1)
+            if tag == "Lot1":
+                # Lot 1: To'g'ridan-to'g'ri siz sozlagan oraliq TP (+30 yoki +50 pip)
+                tp_lot = float(getattr(pos, "tp1", 0.0) or 0.0)
+                if tp_lot <= 0 or abs(tp_lot - _ent_val) < 1e-4:
+                    tp_lot = _p1_target
+            else:
+                # Lot 2: Kanal aytgan oxirgi uzoq TP
+                tp_lot = _final_tp if _final_tp > 0 else float(getattr(pos, "tp3", 0.0) or getattr(pos, "tp2", 0.0) or 0.0)
+
             await brk.enqueue(
                 session, "OPEN", symbol=pos.symbol, side=pos.direction,
                 lot=round(float(pos.qty_total or 0) / 100.0, 2),
