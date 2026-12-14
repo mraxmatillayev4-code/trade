@@ -309,13 +309,23 @@ class Application:
 
     # ---------- Narx (muddat yopilishi uchun) ----------
     async def price_for(self, symbol: str) -> float | None:
-        """Oxirgi narx: OLTIN uchun USD spot (v117), keyin 1m sham/BIRJA.
-
-        v117: MEXC XAU_USDT index USDT-da kvotalanadi — USD spot dan
-        ~+6$ yuqori yuradi. Oltin uchun avval Swissquote spot (broker
-        bilan bir xil), bo'lmasa sham/birja zaxirasi.
+        """Oxirgi narx: Agar Exness ulangan bo'lsa — avval Exness MT5 (v138),
+        so'ng Oltin uchun Swissquote USD spot (v117), bo'lmasa 1m sham/birja.
         """
         from app.services import watchdog as _wd
+        try:
+            # v138 (USER TALABI): Exness hisobi ulangan bo'lsa — narxni AYNAN Exness'dan oladi!
+            from app.database.session import async_session_factory
+            from app.services import broker as _brk
+            async with async_session_factory() as _s:
+                _ex_p = await _brk.get_live_broker_price(_s, symbol)
+            if _ex_p and _ex_p.get("ok"):
+                _mid = float(_ex_p.get("mid") or _ex_p.get("price") or 0.0)
+                if _mid > 0:
+                    _wd.note_price(symbol, _mid, f"Exness ({_ex_p.get('symbol')})")
+                    return _mid
+        except Exception:  # noqa: BLE001
+            pass
         try:
             if needs_mexc(symbol):
                 from app.market import spot_quote as _SQ117

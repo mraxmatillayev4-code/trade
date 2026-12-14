@@ -235,9 +235,17 @@ class ExnessDirectBridge:
                     now = time.time()
                     candle_age = now - float(last.time)
                     is_closed = candle_age > 12 * 3600
+                    open_px = float(getattr(last, "open", close_px))
+                    high_px = float(getattr(last, "high", close_px))
+                    low_px = float(getattr(last, "low", close_px))
                     return {
                         "ok": True,
                         "symbol": s_cand,
+                        "price": close_px,
+                        "open": open_px,
+                        "high": high_px,
+                        "low": low_px,
+                        "close": close_px,
                         "bid": bid,
                         "ask": ask,
                         "mid": mid,
@@ -251,6 +259,23 @@ class ExnessDirectBridge:
                 logger.debug("[EXNESS] get_price candidate %s xato: %s", s_cand, exc)
                 continue
         return None
+
+    async def get_candles_df(self, symbol: str = "XAUUSD", timeframe: str = "1m", count: int = 30):
+        """Exness hisobidan so'nggi shamlarni DataFrame ko'rinishida oladi."""
+        if not await self.ensure_connected():
+            return None
+        actual_sym = self.resolve_symbol(symbol)
+        tf_map = {"1m": "M1", "5m": "M5", "15m": "M15", "1h": "H1", "4h": "H4", "1d": "D1"}
+        ex_tf = tf_map.get(str(timeframe or "1m").lower(), "M1")
+        try:
+            df = await asyncio.wait_for(
+                self.client.get_candles_df(actual_sym, timeframe=ex_tf, count=count),
+                timeout=6.0,
+            )
+            return df
+        except Exception as exc:
+            logger.debug("[EXNESS] get_candles_df xato: %s", exc)
+            return None
 
     async def account_info(self) -> dict[str, Any]:
         """Hisob balansi, equity va erkin marja."""

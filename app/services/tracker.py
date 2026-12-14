@@ -749,8 +749,38 @@ class SignalTracker:
         sl_closed = []
         still = []
         counted = False
+
+        # v138 (USER TALABI): Agar Exness broker ulangan bo'lsa:
+        # Tashqi birja (MEXC) shamlari o'rniga haqiqiy broker holati tekshiriladi.
+        # Agar MT5 da pozitsiyalar hali ham ochiq tursa — broker serverida Stop urilmagan,
+        # shuning uchun yolg'on tashqi sham stopini bajarmaymiz!
+        _exness_active = False
+        _exness_positions_open = False
+        try:
+            from app.services import broker as _brk
+            _b_cfg = await _brk.load_cfg(session)
+            if _brk.is_exness(_b_cfg) and _brk.is_ready(_b_cfg):
+                _exness_active = True
+                _b_poss = _b_cfg.get("positions") or []
+                _sig_sym = str(signal.symbol or "").upper().replace("/", "").replace("_", "")
+                if _sig_sym.endswith("USDT"):
+                    _sig_sym = _sig_sym[:-1]
+                for _bp in _b_poss:
+                    _bp_sym = str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "")
+                    if _sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym):
+                        _exness_positions_open = True
+                        break
+        except Exception:
+            pass
+
         for p in positions:
             sl = float(p.sl or signal.sl)
+            # Agar Exness'da bu pozitsiyalar hali ham ochiq turgan bo'lsa,
+            # tashqi shamning yolg'on stopi bo'yicha yopilmaydi!
+            if _exness_active and _exness_positions_open:
+                still.append(p)
+                continue
+
             if hit_below(sl):
                 try:
                     # v128 (X3): FOYDGA QULFLANGAN stop (TP1 ga surilgan)
