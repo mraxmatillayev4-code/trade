@@ -81,6 +81,13 @@ def _kb_kind() -> InlineKeyboardMarkup:
     ]])
 
 
+def _kb_confirm_disconnect() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🗑 Ha, ulanishni uzish", callback_data="brk:off_confirm")],
+        [InlineKeyboardButton(text="❌ Yo'q, bekor qilish", callback_data="brk:status")],
+    ])
+
+
 def _kb_status(cfg: dict | None = None) -> InlineKeyboardMarkup:
     buttons = [
         [InlineKeyboardButton(text="🔄 Holatni yangilash", callback_data="brk:status")],
@@ -988,9 +995,29 @@ async def cb_positions(cb: CallbackQuery) -> None:
         await cb.answer("Faqat Exness hisoblari uchun.", show_alert=True)
         return
     await cb.answer("Pozitsiyalar olinmoqda...")
-    from app.services.broker_exness import ExnessDirectBridge
-    bridge = ExnessDirectBridge(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
-    poss = await bridge.positions()
+    from app.services import broker_exness_exec as _BEX
+    bridge = _BEX._fresh_bridge(cfg)
+    poss = []
+    if bridge:
+        try:
+            poss = await bridge.positions()
+        except Exception as _e:
+            logger.warning("[BRK] bridge.positions() xatosi: %s", _e)
+            poss = []
+    if not poss:
+        poss = cfg.get("positions") or []
+    if not poss:
+        try:
+            from app.services.broker_exness import ExnessDirectBridge
+            _tmp = ExnessDirectBridge(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
+            poss = await _tmp.positions()
+            if _tmp.client:
+                try:
+                    await _tmp.client.disconnect()
+                except Exception:
+                    pass
+        except Exception:
+            poss = []
     if not poss:
         await cb.message.answer("📂 <b>Brokerda hozircha ochiq pozitsiyalar yo'q.</b>", parse_mode="HTML")
         return
@@ -1000,10 +1027,18 @@ async def cb_positions(cb: CallbackQuery) -> None:
         prof = float(p.get("profit") or 0.0)
         tot_profit += prof
         p_icon = "🟢" if prof >= 0 else "🔴"
+        lot_val = float(p.get("lot") or p.get("volume") or 0.01)
+        sym_val = str(p.get("symbol") or "XAUUSDm")
+        type_val = str(p.get("type") or "BUY")
+        ticket_val = p.get("ticket") or 0
+        px_val = float(p.get("price") or p.get("price_open") or 0.0)
+        sl_val = float(p.get("sl") or 0.0)
+        tp_val = float(p.get("tp") or 0.0)
+        comm_val = str(p.get("comment") or "—")
         lines.append(
-            f"{p_icon} <b>#{p['ticket']}</b> {p['symbol']} {p['type']} {p['lot']} lot\n"
-            f"   Narx: {p['price']} · Foyda: <b>{prof:+,.2f}$</b>\n"
-            f"   SL: {p['sl']} · TP: {p['tp']} · <i>{p.get('comment') or '—'}</i>"
+            f"{p_icon} <b>#{ticket_val}</b> {sym_val} {type_val} {lot_val:,.2f} lot\n"
+            f"   Kirish: {px_val:,.2f} · Foyda: <b>{prof:+,.2f}$</b>\n"
+            f"   SL: {sl_val:,.2f} · TP: {tp_val:,.2f} · <i>{comm_val}</i>"
         )
     lines.append("━━━━━━━━━━━━━━━━━━━━")
     tot_icon = "🟢" if tot_profit >= 0 else "🔴"
@@ -1089,13 +1124,30 @@ async def cb_off(cb: CallbackQuery) -> None:
     if not _is_admin(cb.from_user.id if cb.from_user else None):
         await cb.answer("Faqat admin.", show_alert=True)
         return
+    await cb.answer()
+    msg = (
+        "⚠️ <b>Haqiqatan ham broker ulanishini uzmoqchimisiz?</b>\n\n"
+        "• Ulanish uzilsa, kanal signallari brokerga yuborilmaydi.\n"
+        "• Ochiq pozitsiyalar terminalda qoladi."
+    )
+    await cb.message.answer(msg, parse_mode="HTML", reply_markup=_kb_confirm_disconnect())
+
+
+@router.callback_query(F.data == "brk:off_confirm")
+async def cb_off_confirm(cb: CallbackQuery) -> None:
+    if not _is_admin(cb.from_user.id if cb.from_user else None):
+        await cb.answer("Faqat admin.", show_alert=True)
+        return
     async with async_session_factory() as s:
         cfg = await brk.load_cfg(s)
         await brk.clear(s)
-    await cb.message.answer("🗑 Broker ulanishi uzildi."
-                            + (" Ochiq pozitsiyalar MT5 da qoldi — ularni terminalda yoping."
-                               if cfg.get("positions") else ""),
-                            reply_markup=_kb_start())
+    await cb.message.answer(
+        "🗑 <b>Broker ulanishi uzildi.</b>"
+        + ("\n\n⚠️ Ochiq pozitsiyalar MT5 da qoldi — ularni terminalda yoping."
+           if cfg.get("positions") else ""),
+        parse_mode="HTML",
+        reply_markup=_kb_start(),
+    )
     # v121 AUDIT:
     try:
         from app.core import access as _ACC

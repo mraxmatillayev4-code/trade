@@ -1387,9 +1387,9 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
             _src95 = "TEXT" if (g_lo95 or g_hi95) else ""
         if _src95 in ("PIPS", "CTX"):
             g_lo95, g_hi95 = None, None
-        if _src95 == "TEXT" and not (g_lo95 or g_hi95) \
+        if not (g_lo95 or g_hi95) \
                 and getattr(parsed, "entry", None):
-            g_lo95 = float(parsed.entry)      # kanal bitta narx aytdi ("now 4150")
+            g_lo95 = float(parsed.entry)      # kanal bitta narx aytdi ("buy 3676" yoki "now 4150")
         if g_lo95 or g_hi95:
             _lo95 = float(g_lo95 or g_hi95)
             _hi95 = float(g_hi95 or g_lo95)
@@ -1801,10 +1801,10 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
 
 async def _limit_blocked(session, settings,
                          direction: str | None = None) -> tuple[bool, int, int]:
-    """v129 (USER QOIDASI): Bir vaqtda FAQAT 1 TA ochiq signalga ruxsat!
+    """v129/v138 (USER XAVFSIZLIK QOIDASI): Bir vaqtda FAQAT 1 TA ochiq signalga ruxsat!
 
     Yo'nalishdan qat'iy nazar — jami faol signallar soni ko'pi bilan 1 ta.
-    Agar 1 ta signal ochiq bo'lsa, yangisi bloklanadi.
+    Agar 1 ta signal ochiq bo'lsa, yangisi balans xavfsizligi uchun bloklanadi.
     """
     limit_act = 1
     n_act = await _active_signals_count(session, None)

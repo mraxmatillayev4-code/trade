@@ -69,7 +69,7 @@ BARE_ZONE = re.compile(rf"(?<![A-Za-z]){NUM}\s*[-–/]\s*{NUM}")
 SPACE_ZONE = re.compile(rf"(?<![A-Za-z0-9.]){NUM}\s+{NUM}(?!\d)")
 SL_PAT = re.compile(
     rf"\b(?:sl|s/l|stop(?:\s*-?\s*loss)?|stoploss|стоп|sloss|"
-    rf"حد\s*ضرر|حدضرر|استاپ|ستاپ|وقف\s*الخسار)[ \t]*[:=]?[ \t]*{NUM}",
+    rf"حد\s*ضرر|حدضرر|استاپ|ستاپ|وقف\s*الخسار)[ \t]*[:=]?[ \t]*{NUM}\b(?!\s*(?:pips?|pip|punkt|пункт|пип|пипс)\b)",
     re.I,
 )
 # "4011 STOP" / "4319 STOP !!" — raqam OLDIN
@@ -93,11 +93,11 @@ _R_TP_LINE = re.compile(
 )
 TP_PAT = re.compile(
     rf"\b(?:tp\s*1?|t/p|target|take\s*profit|maqsad|тейк|"
-    rf"هدف|تارگت|سود)\s*[:=]?\s*{NUM}",
+    rf"هدف|تارگت|سود)\s*[:=]?\s*{NUM}\b(?!\s*(?:pips?|pip|punkt|пункт|пип|пипс)\b)",
     re.I,
 )
 TPN_PAT = re.compile(
-    rf"\b(?:tp|target|t)[\s\-]*([1-5])(?!\d)\s*[:=\-]?\s*{NUM}",
+    rf"\b(?:tp|target|t)[\s\-]*([1-5])(?!\d)\s*[:=\-]?\s*{NUM}\b(?!\s*(?:pips?|pip|punkt|пункт|пип|пипс)\b)",
     re.I,
 )
 TPS_LINE = re.compile(
@@ -575,8 +575,15 @@ _LBL_TP = re.compile(
     r"(?:goal|target|take profit)\s*[-\u2013:]?\s*(\d{1,6}(?:[.,]\d{1,5})?)", re.I)
 
 
-# v107: TP pip bilan yozilgan kanallar (lanafx68): "TP1: 50 pip", "TP2: 100 pip"
-_PIP_TP = re.compile(r"\bTP\s*[1-5]?\s*[:\-\u2013]?\s*(\d{2,4}(?:[.,]\d)?)\s*pips?\b", re.I)
+# v107/v138: TP pip bilan yozilgan kanallar: "TP1: 50 pip", "Tp1 - 50 pips", "TP2: 100 pips"
+_PIP_TP = re.compile(
+    r"\b(?:tp|target|t)[\s\-]*[1-5]?(?!\d)\s*[:=\-]?\s*(\d{1,4}(?:[.,]\d)?)\s*(?:pips?|pip|punkt|пункт|пип|пипс)\b",
+    re.I,
+)
+_PIP_SL = re.compile(
+    r"\b(?:sl|stop\s*loss|stop|стоп)\s*[:=\-]?\s*(\d{1,4}(?:[.,]\d)?)\s*(?:pips?|pip|punkt|пункт|пип|пипс)\b",
+    re.I,
+)
 
 
 def _collect_pip_tps(raw: str) -> list[float]:
@@ -801,6 +808,7 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
     if re.search(r"\d+\s*\+?\s*PIPS|\bHIT\b|\bDONE\b", raw, re.I):
         if not (_DOT_SL.search(raw) or _DOT_TP.search(raw)
                 or SL_PAT.search(raw) or _collect_tps(raw)
+                or _collect_pip_tps(raw) or _PIP_SL.search(raw)
                 or compact_entry or compact_sl):
             return None
     if not direction:
@@ -915,13 +923,25 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
         if _lt:
             tps = [_lt]
             tp = _lt
-    # v107: TP faqat pip bilan berilgan bo'lsa (XAUUSD pip = 0.1) narxga o'girish
-    if not tps and entry and direction and symbol and symbol.startswith("XAU"):
-        _pips7 = _collect_pip_tps(raw)
-        if _pips7:
-            _sg7 = 1.0 if direction == "BUY" else -1.0
-            tps = [round(float(entry) + _sg7 * pv * 0.1, 2) for pv in _pips7[:5]]
-            tp = tps[0]
+    # v107/v138: TP yoki SL pip bilan berilgan bo'lsa (masalan "Tp1 - 50 pips", "SL - 30 pips") narxga o'girish
+    _pips7 = _collect_pip_tps(raw)
+    if _pips7 and entry and direction:
+        from app.engine.sizing import pip_size as _ps_fn
+        _psz = _ps_fn(symbol or "XAUUSD")
+        _sg7 = 1.0 if direction == "BUY" else -1.0
+        tps = [round(float(entry) + _sg7 * pv * _psz, 2) for pv in _pips7[:5]]
+        tp = tps[0]
+
+    _pip_sl_m = _PIP_SL.search(raw)
+    if _pip_sl_m and entry and direction and not sl:
+        try:
+            _sl_pv = float(_pip_sl_m.group(1).replace(",", "."))
+            from app.engine.sizing import pip_size as _ps_fn
+            _psz = _ps_fn(symbol or "XAUUSD")
+            _sg_sl = -1.0 if direction == "BUY" else 1.0
+            sl = round(float(entry) + _sg_sl * _sl_pv * _psz, 2)
+        except (TypeError, ValueError):
+            pass
     # v106: "BUYY.NOW.4422" — yo'nalish qatoridagi kirish narxi
     if entry is None:
         _ne6 = _NOW_ENTRY.search(raw)
@@ -960,6 +980,7 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
 
     px = entry or sl or gold_lvl
     symbol = fit_symbol(symbol, px) or symbol
+    _e_src = "TEXT" if (entry or zlo or zhi) else ""
     got = ParsedSignal(
         direction=direction,
         symbol=symbol,
@@ -972,6 +993,7 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
         tf_explicit=tf_explicit,
         zone_low=zlo,
         zone_high=zhi,
+        entry_src=_e_src,
     )
     return refine_idea(got, ref)
 

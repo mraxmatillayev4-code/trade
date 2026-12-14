@@ -298,15 +298,22 @@ class ExnessDirectBridge:
             raw_pos = await asyncio.wait_for(self.client.get_positions(), timeout=8.0)
             res = []
             for p in raw_pos or []:
+                p_type = getattr(p, "type", "BUY")
+                type_str = "BUY" if str(p_type).upper().startswith("BUY") or p_type == 0 else "SELL"
+                p_vol = float(getattr(p, "volume", 0.0) or getattr(p, "lot", 0.0) or 0.0)
+                p_px = float(getattr(p, "price_open", 0.0) or getattr(p, "price", 0.0) or 0.0)
+                p_prof = float(getattr(p, "profit", 0.0) or 0.0)
                 res.append({
                     "ticket": int(getattr(p, "ticket", 0) or 0),
                     "symbol": str(getattr(p, "symbol", "") or ""),
-                    "type": "BUY" if getattr(p, "type", 0) == 0 else "SELL",
-                    "lot": float(getattr(p, "volume", 0.0) or 0.0),
-                    "price": float(getattr(p, "price_open", 0.0) or 0.0),
+                    "type": type_str,
+                    "lot": p_vol,
+                    "volume": p_vol,
+                    "price": p_px,
+                    "price_open": p_px,
                     "sl": float(getattr(p, "sl", 0.0) or 0.0),
                     "tp": float(getattr(p, "tp", 0.0) or 0.0),
-                    "profit": float(getattr(p, "profit", 0.0) or 0.0),
+                    "profit": p_prof,
                     "comment": str(getattr(p, "comment", "") or ""),
                 })
             return res
