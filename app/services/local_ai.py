@@ -845,8 +845,8 @@ _EDU_RULE = re.compile(
 # --- v62: natija / otziv / bekor qilingan xabarlar (asosiy yolg'on signal manbai) ---
 _PIPS_WORD = re.compile(r"\b(pips?|punkt|point)\b", re.I)
 _PLAN_CUE62 = re.compile(
-    r"(buy|sell|long|short|entry|kirish|zona|zone|\bsl\b|\bstop|stoploss|tp\s*\d|"
-    r"target|take\s*profit|limit\s*order|order)", re.I)
+    r"(buy|sell|sel\b|long|short|shrt\b|entry|kirish|zona|zone|\bsl\b|\bstop|stoploss|"
+    r"\btp\d*|\bfull\s*tp|\bfinal\s*tp|\bmax\s*tp|\ball\s*tp|target|take\s*profit|limit\s*order|order)", re.I)
 _PRICE_LIKE = re.compile(r"(\b\d{3,5}[.,]\d{2}\b|\b\d{4}\b)")
 _AKTIVMAS = re.compile(r"(aktivmas|aktiv\s*emas|faol\s*emas|otmena|отмена|не\s*активно)", re.I)
 _TICK_RESULT = re.compile(
@@ -906,8 +906,8 @@ def _result_veto(text: str, has_plan: bool) -> str:
     if _PIPS_WORD.search(s) and not plan and not price_like:
         return "natija xabari (pips hisoboti)"
     for m in _LOSS_REPORT.finditer(s):
-        pre = s[max(0, m.start() - 16):m.start()]
-        if not _PLAN_CUE62.search(pre):
+        pre = s[max(0, m.start() - 35):m.start()]
+        if not _PLAN_CUE62.search(pre) and not bool(re.search(r"\b(?:tp|target|take)\b", pre, re.I)):
             return "natija xabari (zarar hisoboti)"
     if _TICK_RESULT.search(s) and not price_like:
         return "natija xabari (natija belgisi)"
@@ -1390,7 +1390,11 @@ def strict_check(raw: str | None, parsed=None, *, ref: float | None = None) -> s
             return "yo'nalish yo'q — signal emas"
         nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", body)]
         _real = [x for x in nums if 400.0 <= x <= 9000.0]
-        if not _real and not _pip_plan_ok(t, _d or _pdir):
+        _p_has_plan = bool(parsed and getattr(parsed, "direction", None) and (
+            float(getattr(parsed, "entry", 0.0) or 0.0) > 0 or
+            float(getattr(parsed, "zone_low", 0.0) or 0.0) > 0
+        ))
+        if not _real and not _p_has_plan and not _pip_plan_ok(t, _d or _pdir):
             return "narx yozilmagan (faqat so'z/emoji) — signal emas"
     except Exception as exc:  # noqa: BLE001
         logger.debug("[LAI] strict_check: %s", exc)

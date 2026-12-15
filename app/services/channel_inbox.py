@@ -768,7 +768,8 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
     # Agar post 1 soatdan oldin chiqarilgan bo'lsa (masalan bot qayta yoqilganda
     # yoki tarix o'qilganda 71 soat oldingi postlar kelganda) — SAVDO OCHILMAYDI!
     # Bozor narxi allaqachon o'tib ketgan, eski signalga kirish depozitni xavf ostiga qo'yadi.
-    if posted_dt is not None and not is_close_message(text or ""):
+    # v138: Admin botga qo'lda yuborgan (manual) xabarlar eskirgan deb bloklanmaydi!
+    if posted_dt is not None and not is_close_message(text or "") and str(ch.get("kind", "")) != "manual":
         from datetime import datetime as _dt_stale, timezone as _tz_stale
         _now_stale = _dt_stale.now(_tz_stale.utc)
         _age_sec = (_now_stale - posted_dt).total_seconds()
@@ -2433,14 +2434,9 @@ async def ingest_from_bot_message(message) -> str:
                 "title": title or "Botga yuborilgan",
                 "kind": "manual",
             }
-    _origin_date = None
-    try:
-        _origin_date = getattr(orig, "date", None) if orig is not None else None
-    except Exception:  # noqa: BLE001
-        _origin_date = None
     return await ingest_raw(
         ch=ch, text=text, image_bytes=img,
         msg_id=mid, chat_id=chat_id, title=title, username=username,
         require_listed=False,
-        posted_at=_origin_date or getattr(message, "date", None),   # v81
+        posted_at=getattr(message, "date", None),   # v138: admin forward qilgan xabarning yuborilgan vaqti olinadi
     )

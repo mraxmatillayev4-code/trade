@@ -18,7 +18,7 @@ BUY_WORDS = re.compile(
     re.IGNORECASE,
 )
 SELL_WORDS = re.compile(
-    r"(?:\b(?:sell|short|bear(?:ish)?|sotish|продаж|шорт|прода|put|sotmoq|"
+    r"(?:\b(?:sell\w*|sel\b|short\w*|shrt\b|bear(?:ish)?|sotish|продаж|шорт|прода|put|sotmoq|"
     r"sotamiz|sotyapmiz|sotdik|sotmoqda|sotilmoqda|sotuv|shortga|pastga|tushadi|tushishi)\w*"
     r"|#sell|🔴|📉|⬇️|🔽|🟥|🔻|💥|💔|▼|▽|▾"
     r"|فروش|بفروش|نزولی|نزول|شورت|هبوط|بيع)",

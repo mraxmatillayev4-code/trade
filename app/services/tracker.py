@@ -998,7 +998,7 @@ class SignalTracker:
                                     await _brk.enqueue(
                                         session, "MODIFY", symbol=str(getattr(signal, "symbol", "") or ""),
                                         side=str(getattr(signal, "direction", "") or "BUY"),
-                                        sl=float(_be_sl), comment="SINO Lot2 BE+10P",
+                                        sl=float(_be_sl), comment="SINO Lot2",
                                         signal_id=int(getattr(signal, "id", 0) or 0))
                             except Exception as _b_err:
                                 logger.warning("[BRK] BE modify: %s", _b_err)

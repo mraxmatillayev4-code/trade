@@ -459,9 +459,19 @@ class ExnessDirectBridge:
             if target_sym and not (target_sym in p_sym or p_sym in target_sym):
                 continue
             p_comm = str(p.get("comment") or "")
-            if target_comm and (target_comm in p_comm or p_comm.startswith(target_comm)):
-                matched.append(p)
-            elif not target_comm:
+            _matched = False
+            if not target_comm:
+                _matched = True
+            elif target_comm in p_comm or p_comm in target_comm:
+                _matched = True
+            elif p_comm.startswith(target_comm) or target_comm.startswith(p_comm):
+                _matched = True
+            elif ("Lot2" in target_comm and "Lot2" in p_comm) or ("Lot1" in target_comm and "Lot1" in p_comm):
+                _matched = True
+            elif "SINO" in p_comm and len(poss) == 1:
+                _matched = True
+
+            if _matched:
                 matched.append(p)
 
         if not matched:
@@ -498,7 +508,20 @@ class ExnessDirectBridge:
             if target_sym and not (target_sym in p_sym or p_sym in target_sym):
                 continue
             p_comm = str(p.get("comment") or "")
-            if target_comm and (target_comm in p_comm or p_comm.startswith(target_comm)):
+            # v138: Izohni moslashuvchan tekshirish (SINO Lot2, SINO Lot2 BE, SINO...)
+            _matched = False
+            if not target_comm:
+                _matched = True
+            elif target_comm in p_comm or p_comm in target_comm:
+                _matched = True
+            elif p_comm.startswith(target_comm) or target_comm.startswith(p_comm):
+                _matched = True
+            elif ("Lot2" in target_comm and "Lot2" in p_comm) or ("Lot1" in target_comm and "Lot1" in p_comm):
+                _matched = True
+            elif "SINO" in p_comm and len(poss) == 1:
+                _matched = True
+
+            if _matched:
                 t = int(p["ticket"])
                 tp_val = float(p.get("tp") or 0.0)
                 try:
