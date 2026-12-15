@@ -38,24 +38,40 @@ async def build_stats_text(user_id: int | None = None) -> str:
         except Exception:
             pass
 
-        # Paper hisob ma'lumotlari
+        # v139: Exness real hisob ma'lumotlari
         acc_info = ""
         try:
-            from app.services import paper_split as PS
-            if user_id is not None:
-                bk = await PS.bucket_stats(session, user_id)
-                kb_acc = bk.get("kanal", {})
-                init_bal = float(kb_acc.get("initial", 50.0) or 50.0)
-                cur_bal = float(kb_acc.get("balance", init_bal) or init_bal)
-                pnl = cur_bal - init_bal
-                pct = (pnl / init_bal * 100.0) if init_bal > 0 else 0.0
-                sign_p = "+" if pnl >= 0 else ""
-                icon_p = "🟢" if pnl >= 0 else "🔴"
+            import asyncio
+            from app.services import broker as _brk
+            bcfg = await _brk.load_cfg(session)
+            if bcfg and _brk.is_ready(bcfg):
+                bal = float(bcfg.get("balance") or 0.0)
+                eq = float(bcfg.get("equity") or bal)
+                srv = str(bcfg.get("server") or "Exness-MT5")
+                login = str(bcfg.get("login") or "")
+
+                if _brk.is_exness(bcfg):
+                    try:
+                        from app.services.broker_exness import ExnessDirectBridge
+                        br = ExnessDirectBridge(int(bcfg["login"]), _brk.get_password(bcfg), srv)
+                        info = await asyncio.wait_for(br.account_info(), timeout=2.5)
+                        if info and info.get("balance") is not None:
+                            bal = float(info["balance"])
+                            eq = float(info.get("equity") or bal)
+                            await _brk.report(
+                                session, bcfg.get("token") or "",
+                                balance=bal, equity=eq,
+                                free_margin=float(info.get("free_margin") or bal),
+                                leverage=info.get("leverage"),
+                            )
+                    except Exception:
+                        pass
+
                 acc_info = (
-                    f"💼 <b>HISOB HOLATI:</b>\n"
-                    f"• Boshlang'ich: <b>${init_bal:,.2f}</b>\n"
-                    f"• Joriy balans: <b>${cur_bal:,.2f}</b>\n"
-                    f"• Sof foyda: <b>{icon_p} {sign_p}${pnl:,.2f} ({sign_p}{pct:.1f}%)</b>\n"
+                    f"⚡️ <b>EXNESS HISOB HOLATI:</b>\n"
+                    f"• Login: <code>{login}</code> ({srv})\n"
+                    f"• Joriy balans: <b>${bal:,.2f}</b>\n"
+                    f"• Equity (moliya): <b>${eq:,.2f}</b>\n"
                 )
         except Exception:
             pass
