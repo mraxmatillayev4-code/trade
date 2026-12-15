@@ -36,6 +36,8 @@ MENU_TEXTS: frozenset = frozenset({
     "\U0001F9EE Kalkulyator", "\u2716\uFE0F Bekor qilish",
     "\U0001F4B2 Narx",
     "\U0001F6E1 Adminlar",
+    "⚡ Broker (Exness)",
+    "🏦 Broker",
 })
 
 
@@ -45,27 +47,24 @@ def is_menu_text(raw: str | None) -> bool:
 
 
 def main_menu_reply(user_id: int | None = None) -> ReplyKeyboardMarkup:
-    """Doimiy pastki klaviatura — admin va user farqi."""
+    """Doimiy pastki klaviatura — v139: faqat Exness va qulay tugmalar."""
     from app.core.access import is_admin
     admin = is_admin(user_id)
     kb = ReplyKeyboardBuilder()
     kb.row(
         KeyboardButton(text="🔥 Signallar"),
-        KeyboardButton(text="📈 Statistika"),
+        KeyboardButton(text="⚡ Broker (Exness)"),
     )
     kb.row(
+        KeyboardButton(text="📈 Statistika"),
         KeyboardButton(text="🗓 Hisobotlar"),
-        KeyboardButton(text="💼 Hisob (paper)"),
     )
     kb.row(
         KeyboardButton(text="🔎 Jonli kuzatuv"),
-        KeyboardButton(text="\U0001F3AF Sniper (oltin)"),
+        KeyboardButton(text="🎯 Sniper (oltin)"),
     )
     kb.row(
         KeyboardButton(text="🤖 Avto-trade: yoqish/o'chirish"),
-    )
-    kb.row(
-        KeyboardButton(text="💰 Balansni o'rnatish"),
         KeyboardButton(text="⚙️ Sozlamalar"),
     )
     if admin:
@@ -376,14 +375,12 @@ def menu_controls_kb() -> InlineKeyboardMarkup:
 def main_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="🔥 Signallar", callback_data="menu:signals")
+    kb.button(text="⚡ Broker (Exness)", callback_data="menu:broker")
     kb.button(text="📈 Statistika", callback_data="menu:stats")
-    kb.button(text="📚 Strategiyalar", callback_data="menu:strategies")
-    kb.button(text="🧪 Backtest", callback_data="menu:backtest")
-    kb.button(text="💼 Paper Trading", callback_data="menu:paper")
-    kb.button(text="🗓 Hisobotlar", callback_data="menu:reports")
     kb.button(text="⚙️ Sozlamalar", callback_data="menu:settings")
+    kb.button(text="🗓 Hisobotlar", callback_data="menu:reports")
     kb.button(text="ℹ️ Ma'lumot", callback_data="menu:about")
-    kb.adjust(2, 2, 2, 2)
+    kb.adjust(2, 2, 2)
     return kb.as_markup()
 
 

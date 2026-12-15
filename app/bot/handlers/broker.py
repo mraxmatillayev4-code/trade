@@ -315,18 +315,28 @@ def _is_admin(uid: int | None) -> bool:
 
 
 @router.message(Command("broker"))
-@router.message(F.text == "\U0001F3E6 Broker")
-async def cmd_broker(message: Message, state: FSMContext) -> None:
-    uid = message.from_user.id if message.from_user else None
+@router.message(F.text == "🏦 Broker")
+@router.message(F.text == "⚡ Broker (Exness)")
+@router.callback_query(F.data == "menu:broker")
+async def cmd_broker(event: Message | CallbackQuery, state: FSMContext) -> None:
+    message = event if isinstance(event, Message) else event.message
+    uid = event.from_user.id if event.from_user else None
     if not _is_admin(uid):
-        await message.answer("🏦 Broker ulash — faqat admin.")
+        if isinstance(event, CallbackQuery):
+            await event.answer("🏦 Broker ulash — faqat siz uchun.", show_alert=True)
+        else:
+            await message.answer("🏦 Broker ulash — faqat siz uchun.")
         return
     await state.clear()
     async with async_session_factory() as s:
         cfg = await brk.summary(s)
     text = brk.status_text(cfg)
     kb_ = _kb_status(cfg) if brk.is_ready(cfg) else _kb_start()
-    await message.answer(text, parse_mode="HTML", reply_markup=kb_)
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        await message.edit_text(text, parse_mode="HTML", reply_markup=kb_)
+    else:
+        await message.answer(text, parse_mode="HTML", reply_markup=kb_)
     if not brk.is_ready(cfg):
         await message.answer(
             "ℹ️ <b>Exness hisobini ulash (Tavsiya etiladi):</b>\n"

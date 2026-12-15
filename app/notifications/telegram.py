@@ -1294,41 +1294,8 @@ class TelegramNotifier:
 
         # v82: qisqa karta yuboriladi, to'liq tafsilot tugma bilan ochiladi
         text = format_result_short(signal, own)
-        try:
-            if main_uid is not None:
-                from app.paper_trading.engine import PaperEngine
-                async with _session() as _s:
-                    acc = await PaperEngine().account_summary(_s, main_uid)
-                    # v92: NATIJA 3 HISOBGA BO'LINIB YOZILADI (kanal / bot o'zi / jami)
-                    _bk = None
-                    _b_of = None
-                    try:
-                        from app.services import paper_split as _PS
-                        _bk = await _PS.bucket_stats(_s, main_uid)
-                        _b_of = _PS.signal_bucket(signal)
-                    except Exception as _exc2:  # noqa: BLE001
-                        logger.debug("[NOTIFY] 3 hisob: %s", _exc2)
-                # v128 (X1): "Virtual hisob" qatori endi BITTA — yagona split-
-                # hisob (paper_split bucket "jami"). Oldin v92 bloki (eski
-                # ledger, boshqacha balans — masalan $10 009.89) ostidan yana
-                # split-hisob ($85.21) chiqarib, ikki xil "Virtual hisob" ko'r-
-                # unardi. Endi faqat split-jami; balans kartani OLUVCHI
-                # akkauntniki (paper_split.account_lines dagi bilan bir xil).
-                if _bk:
-                    text += "\n" + "\n".join(_PS.result_lines(_bk, _b_of))
-                else:
-                    icon = "🟢" if acc["pnl"] >= 0 else "🔴"
-                    text += (
-                        "\n🏦 <b>Virtual hisob:</b> "
-                        f"<b>${acc['balance']:,.2f}</b>  "
-                        f"{icon} {acc['pnl']:+,.2f}$ ({acc['pnl_pct']:+.1f}%)\n"
-                        f"📊 Bitimlar: {acc['trades']} | G'alaba: {acc['winrate']:.0f}% | "
-                        f"Ochiq: {acc['open_count']}"
-                    )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[NOTIFY] hisob qatori: %s", exc)
-
-        # v138: Agar broker (Exness) ulangan bo'lsa — uning balansi ham ko'rsatiladi
+        # v139: Exness birinchi darajali hisob — virtual hisob qatori uzilgan
+        _exness_shown = False
         try:
             import asyncio
             from app.services import broker as _brk
@@ -1357,8 +1324,28 @@ class TelegramNotifier:
                     except Exception:
                         pass
                 text += f"\n⚡️ <b>{_b_lbl} hisobingiz:</b> <b>{_b_bal:,.2f}$</b> (Equity: <b>{_b_eq:,.2f}$</b>)"
+                _exness_shown = True
         except Exception as _b_err:
             logger.debug("[NOTIFY] broker qatori: %s", _b_err)
+
+        if not _exness_shown:
+            try:
+                if main_uid is not None:
+                    from app.paper_trading.engine import PaperEngine
+                    async with _session() as _s:
+                        acc = await PaperEngine().account_summary(_s, main_uid)
+                        _bk = None
+                        _b_of = None
+                        try:
+                            from app.services import paper_split as _PS
+                            _bk = await _PS.bucket_stats(_s, main_uid)
+                            _b_of = _PS.signal_bucket(signal)
+                        except Exception:
+                            pass
+                    if _bk:
+                        text += "\n" + "\n".join(_PS.result_lines(_bk, _b_of))
+            except Exception as exc:
+                logger.warning("[NOTIFY] hisob qatori: %s", exc)
         try:
             from app.bot.keyboards import result_short_kb
             _kb = result_short_kb(int(signal.id))

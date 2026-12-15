@@ -750,10 +750,8 @@ class SignalTracker:
         still = []
         counted = False
 
-        # v138 (USER TALABI): Agar Exness broker ulangan bo'lsa:
+        # v138/v139 (USER TALABI): Agar Exness broker ulangan bo'lsa:
         # Tashqi birja (MEXC) shamlari o'rniga haqiqiy broker holati tekshiriladi.
-        # Agar MT5 da pozitsiyalar hali ham ochiq tursa — broker serverida Stop urilmagan,
-        # shuning uchun yolg'on tashqi sham stopini bajarmaymiz!
         _exness_active = False
         _exness_positions_open = False
         try:
@@ -761,15 +759,60 @@ class SignalTracker:
             _b_cfg = await _brk.load_cfg(session)
             if _brk.is_exness(_b_cfg) and _brk.is_ready(_b_cfg):
                 _exness_active = True
-                _b_poss = _b_cfg.get("positions") or []
                 _sig_sym = str(signal.symbol or "").upper().replace("/", "").replace("_", "")
                 if _sig_sym.endswith("USDT"):
                     _sig_sym = _sig_sym[:-1]
+                # v139: Exness'dagi jonli pozitsiyalarni to'g'ridan-to'g'ri so'raymiz
+                _b_poss = []
+                try:
+                    from app.services.broker_exness import ExnessDirectBridge
+                    _ex_b = ExnessDirectBridge(int(_b_cfg["login"]), _brk.get_password(_b_cfg), str(_b_cfg.get("server") or "Exness-MT5Trial"))
+                    _b_poss = await asyncio.wait_for(_ex_b.positions(), timeout=2.5) or []
+                except Exception:
+                    _b_poss = _b_cfg.get("positions") or []
+
                 for _bp in _b_poss:
                     _bp_sym = str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "")
                     if _sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym):
                         _exness_positions_open = True
                         break
+
+                # v139: Agar Exness'da bu signalning barcha pozitsiyalari yopilgan bo'lsa (MT5 da TP/SL urgan)
+                # virtual sham narxi orqaga tushishini KUTMAYMIZ — darhol signalni yopamiz!
+                if not _exness_positions_open and positions:
+                    try:
+                        _info = await asyncio.wait_for(_ex_b.account_info(), timeout=2.5)
+                        _new_bal = float(_info.get("balance") or 0.0) if _info else 0.0
+                        _prev_bal = float(_b_cfg.get("balance") or _new_bal)
+                        _pnl_diff = round(_new_bal - _prev_bal, 2) if _new_bal > 0 and _prev_bal > 0 else 0.0
+                        if _info and _new_bal > 0:
+                            await _brk.report(
+                                session, _b_cfg.get("token") or "",
+                                balance=_new_bal,
+                                equity=float(_info.get("equity") or _new_bal),
+                                free_margin=float(_info.get("free_margin") or _new_bal),
+                            )
+                        for p in list(positions):
+                            await self._fill(session, p, float(last["close"]), count_trade=False, reason="EXNESS_CLOSED")
+
+                        _target_tp = float(getattr(signal, "tp1", 0.0) or getattr(signal, "tp", 0.0) or 0.0)
+                        _is_win = _pnl_diff >= 0 or (high >= _target_tp if buy else low <= _target_tp)
+                        signal.status = SignalStatus.TP1_HIT.value if _is_win else SignalStatus.SL_HIT.value
+                        await session.commit()
+
+                        no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
+                        _pnl_str = f" (+{_pnl_diff:,.2f}$)" if _pnl_diff > 0 else (f" ({_pnl_diff:,.2f}$)" if _pnl_diff < 0 else "")
+                        if notifier:
+                            await notifier.send_event(
+                                f"🎯 <b>{no}{signal.symbol}</b> — <b>Exness hisobida bitim yopildi!</b>{_pnl_str}\n"
+                                f"   ⚡ Yangi balans: <b>{_new_bal:,.2f}$</b>"
+                            )
+                        await self._finish_signal(session, signal, notifier,
+                                                  exit_price=float(last["close"]),
+                                                  reason="TP" if _is_win else "SL")
+                        return
+                    except Exception as _ex_close_err:
+                        logger.warning("[TRACKER] Exness auto-close: %s", _ex_close_err)
         except Exception:
             pass
 
@@ -908,8 +951,8 @@ class SignalTracker:
             from app.services import lot_settings as _LS
             from app.database.models.paper import PaperPosition
             from app.core.enums import PaperStatus
-            _cfg_parts = await _LS.get_parts_config(session)
-            _p1_pips = float(_cfg_parts.get("p1_pips", 50.0))
+            _cfg_parts = await _LS.get_parts_config(session, 7983784061)
+            _p1_pips = float(_cfg_parts.get("p1_pips", 30.0) or 30.0)
             _be_enabled = bool(_cfg_parts.get("be_enabled", True))
             _pip_be = _pip_size_be(signal.symbol)
             _be_thresh = _p1_pips * _pip_be
@@ -956,7 +999,7 @@ class SignalTracker:
                                     signal.id, len(_p1_closed_now), _p1_money_made, _be_sl)
                         if notifier:
                             no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
-                            _adm_uid = _get_admin_uid(_p1_closed_now or p2_open)
+                            _adm_uid = 7983784061
                             _own_p1 = [p for p in _p1_closed_now if p.user_id == _adm_uid] if _adm_uid else _p1_closed_now
                             if not _own_p1:
                                 _own_p1 = _p1_closed_now
@@ -1000,6 +1043,11 @@ class SignalTracker:
                                         side=str(getattr(signal, "direction", "") or "BUY"),
                                         sl=float(_be_sl), comment="SINO Lot2",
                                         signal_id=int(getattr(signal, "id", 0) or 0))
+                                    # v139: Exness Direct ga to'g'ridan-to'g'ri darhol yuborish
+                                    if _brk.is_exness(_cfg_b):
+                                        from app.services.broker_exness import ExnessDirectBridge
+                                        _ex_b = ExnessDirectBridge(int(_cfg_b["login"]), _brk.get_password(_cfg_b), str(_cfg_b.get("server") or "Exness-MT5Trial"))
+                                        await asyncio.wait_for(_ex_b.modify_sl(str(signal.symbol or "XAUUSD"), "SINO Lot2", sl=float(_be_sl)), timeout=4.0)
                             except Exception as _b_err:
                                 logger.warning("[BRK] BE modify: %s", _b_err)
 

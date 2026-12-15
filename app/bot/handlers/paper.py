@@ -318,25 +318,20 @@ async def paper_account_cmd(message: Message) -> None:
 
 @router.message(F.text == "💼 Hisob (paper)")
 async def paper_account_message(message: Message) -> None:
-    engine = PaperEngine()
-    uid = message.from_user.id
-    async with async_session_factory() as session:
-        acc = await engine.get_account(session, uid)
-        open_pos = await engine.open_positions(session, user_id=uid)
-        closed = await engine.recent_closed(session, uid, limit=5)
-        stats = await engine.trade_stats(session, uid)
-        from app.services import lot_settings as _LS2
-        _per_lot = await _LS2.get(session, message.from_user.id)
-        # v92: 3 hisob (KANAL / BOT O'ZI / JAMI)
-        _bk = None
-        try:
-            from app.services import paper_split as _PS
-            _bk = await _PS.bucket_stats(session, uid)
-        except Exception as _exc:  # noqa: BLE001
-            from app.core.logging import get_logger
-            get_logger(__name__).warning("[PAPER] 3 hisob: %s", _exc)
-        text = "\n".join(_account_lines(acc, open_pos, closed, stats, _per_lot, _bk))
-    await message.answer(text, parse_mode="HTML")
+    from app.services import broker as _brk
+    async with async_session_factory() as s:
+        cfg = await _brk.summary(s)
+    b_text = _brk.status_text(cfg)
+    txt = (
+        "ℹ️ <b>Virtual hisob o'chirilgan va uzilgan.</b>\n\n"
+        "Bot endi faqat sizning <b>Exness hisobingiz</b> bo'yicha ishlaydi.\n\n"
+        f"{b_text}"
+    )
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="⚡ Broker (Exness) boshqaruvi", callback_data="menu:broker"),
+    ]])
+    await message.answer(txt, parse_mode="HTML", reply_markup=kb)
 
 
 @router.message(F.text == "🤖 Avto-trade: yoqish/o'chirish")
@@ -371,31 +366,31 @@ async def toggle_auto_trade(message: Message) -> None:
 
 
 @router.message(F.text == "💰 Balansni o'rnatish")
-async def ask_balance(message: Message) -> None:
-    _pending_balance.add(message.from_user.id)
-    await message.answer(
-        "💰 Yangi virtual balansni <b>raqam</b> bilan yuboring.\n"
-        "Masalan: <code>10000</code> yoki <code>500</code>",
-        parse_mode="HTML",
+@router.callback_query(F.data == "menu:paper")
+@router.message(F.text == "/paper")
+async def ask_balance(event: Message | CallbackQuery) -> None:
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    txt = (
+        "ℹ️ <b>Virtual hisob o'chirilgan.</b>\n\n"
+        "Bot endi to'liq <b>Exness hisobingiz</b> balansi va savdolari bo'yicha ishlaydi.\n"
+        "Balans, equity va ochiq pozitsiyalarni ko'rish uchun <b>«⚡ Broker (Exness)»</b> tugmasidan foydalaning."
     )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="⚡ Broker (Exness)", callback_data="menu:broker"),
+        InlineKeyboardButton(text="⬅️ Bosh menyu", callback_data="menu:main"),
+    ]])
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        await event.message.edit_text(txt, parse_mode="HTML", reply_markup=kb)
+    else:
+        await event.answer(txt, parse_mode="HTML", reply_markup=kb)
 
 
 @router.message(_AwaitingBalance(), F.text.regexp(r"^\d+(\.\d+)?$"))
 async def set_balance(message: Message) -> None:
-    try:
-        amount = float(message.text)
-    except ValueError:
-        await message.answer("Iltimos, to'g'ri raqam yuboring (masalan: 10000).")
-        return
-    if amount <= 0:
-        await message.answer("Balans 0 dan katta bo'lishi kerak.")
-        return
     _pending_balance.discard(message.from_user.id)
-    engine = PaperEngine()
-    async with async_session_factory() as session:
-        acc = await engine.set_balance(session, message.from_user.id, amount)
     await message.answer(
-        f"✅ Sizning virtual balansingiz <b>${acc.balance:,.2f}</b> qilib o'rnatildi.\n"
-        f"Zarar hisoblagichi va pauza nolga tushirildi.",
+        "ℹ️ Virtual hisob balansi o'rnatish o'chirilgan. "
+        "Bot to'liq Exness hisobingizdagi real balans bo'yicha ishlaydi.",
         parse_mode="HTML",
     )

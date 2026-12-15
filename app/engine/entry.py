@@ -176,14 +176,13 @@ def _mk(mode: str, low: float, high: float, note: str, ref: float,
 def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[bool, float]:
     """Narx zonaga kirdimi? (ok, bajarilish narxi).
 
-    USER QOIDASI (v131): Kanal aytgan zonaning o'rtasidan emas!
-    Kanal aytgan zonaning ichiga narx kirishi bilan DARHOL kiriladi!
-    Kirish narxi — aynan o'sha zonaga kirgan narx (px).
-
-    v132 SPRED VA TOLERANTLIK BUFERI:
-    Oltinda spred (0.2-0.5$) yoki kanal kechikishi (0.5-1.0$) bo'lishi mumkin.
-    Shu sababli kichik bufer qo'shiladi (oltinda ~1.20$, kriptoda 0.1%, forexda 8 pip).
-    Bufer doirasida bo'lsa kutib o'tirmasdan DARHOL bozorga kiriladi!
+    USER QOIDASI (v139):
+    Kanal aytgan zonaning ICHIGA narx kirishi bilan DARHOL kiriladi!
+    Lekin zonadan TASHQARIDA narxni quvib kirmaslik shart!
+    BUY: narx zona yuqori chegarasidan (hi) tepada bo'lsa — KIRILMAYDI, kutiladi (WAIT).
+         Faqat narx zona ichida (lo - 0.30 <= px <= hi) bo'lganda kiriladi.
+    SELL: narx zona pastki chegarasidan (lo) pastda bo'lsa — KIRILMAYDI, kutiladi (WAIT).
+         Faqat narx zona ichida (lo <= px <= hi + 0.30) bo'lganda kiriladi.
     """
     d = _up(direction)
     px = _f(price)
@@ -193,36 +192,27 @@ def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[boo
     if lo > hi:
         lo, hi = hi, lo
 
-    # Dinamik bufer (v132): Oltin (~3800): 2.80$ (28 pip) yoki zona kengligining 50% gacha.
-    # Telegram kechikishi (3-5s) va broker spredi sababli narx 1-2$ siljib ketishi
-    # odatiy holat. Bufer doirasida bo'lsa kutib o'tirmasdan DARHOL bozorga kiriladi!
-    if px > 1000:
-        buf = max(2.80, (hi - lo) * 0.50)
-    elif px > 50:
-        buf = max(0.50, (hi - lo) * 0.35)
-    else:
-        buf = max(0.0015, (hi - lo) * 0.35)
-
     # Bir nuqtali zona (masalan "now 4150")
     if abs(hi - lo) < 1e-9:
-        if d == "BUY" and px <= lo + buf:
+        if d == "BUY" and px <= lo + 0.30:
             return True, px
-        if d == "SELL" and px >= hi - buf:
+        if d == "SELL" and px >= hi - 0.30:
             return True, px
         return False, 0.0
 
-    # 2-sonli zona: Narx zona ichiga yoki bufer oralig'iga kirishi bilan darhol o'sha narxdan (px) kiriladi!
+    # 2-sonli zona:
     if d == "BUY":
-        # BUY uchun: zona yuqorisidan buf gacha yoki zona ichida bo'lsa DARHOL kirish.
-        if (lo - 1.5) <= px <= (hi + buf):
+        # BUY uchun: Narx hi dan yuqorida bo'lsa (masalan 3699 > 3697) — HECH QACHON kirmaydi!
+        # Faqat zona ichiga tushganda kiradi!
+        if (lo - 0.30) <= px <= hi:
             return True, px
     elif d == "SELL":
-        # SELL uchun: zona yuqorisidan (qimmatroq sotish) buf gacha ruxsat.
-        # Lekin zona pastidan (lo) quvib sotmaslik uchun atigi 0.60$ (spred) gacha ruxsat!
-        if (lo - 0.60) <= px <= (hi + buf):
+        # SELL uchun: Narx lo dan pastda bo'lsa — HECH QACHON kirmaydi!
+        # Faqat zona ichiga ko'tarilganda kiradi!
+        if lo <= px <= (hi + 0.30):
             return True, px
     else:
-        if (lo - 0.60) <= px <= (hi + buf):
+        if lo <= px <= hi:
             return True, px
     return False, 0.0
 

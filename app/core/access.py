@@ -15,81 +15,24 @@ _extra: set[int] = set()
 _hydrated = False
 
 
+MASTER_UID = 7983784061
+
+
 def is_admin(user_id: int | None) -> bool:
     if not user_id:
         return False
-    uid = int(user_id)
-    if uid == 7983784061:
-        return True
-    if uid in get_settings().admin_id_list:
-        return True
-    return uid in _extra
+    return int(user_id) == MASTER_UID
 
-
-async def hydrate_admins() -> None:
-    global _hydrated, _extra
-    try:
-        from app.database.session import async_session_factory
-        from app.services.channel_store import load_json_log
-        async with async_session_factory() as session:
-            data = await load_json_log(session, ADMIN_COMPONENT)
-        ids: set[int] = set()
-        for x in data.get("ids") or []:
-            try:
-                ids.add(int(x))
-            except (TypeError, ValueError):
-                pass
-        _extra = ids
-        _hydrated = True
-        logger.info("[ADMIN] env=%s db=%s", get_settings().admin_id_list, list(_extra))
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[ADMIN] hydrate: %s", exc)
-        _hydrated = True
-
-
-async def claim_admin(user_id: int | None) -> bool:
-    """Admin bo'lsa True. Hech kim yo'q bo'lsa — shu user admin."""
-    if not user_id:
-        return False
-    uid = int(user_id)
-    if not _hydrated:
-        await hydrate_admins()
-    if is_admin(uid):
-        return True
-    if get_settings().admin_id_list or _extra:
-        return False
-    _extra.add(uid)
-    try:
-        from app.database.session import async_session_factory
-        from app.services.channel_store import save_json_log
-        async with async_session_factory() as session:
-            await save_json_log(session, ADMIN_COMPONENT, {"ids": [uid]})
-        logger.info("[ADMIN] birinchi foydalanuvchi admin: %s", uid)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[ADMIN] saqlash: %s", exc)
-    return True
-
-
-# ======================= v121: ADMIN BOSHQARUVI =======================
-# SUPER-ADMIN = env ADMIN_IDS ichidagi birinchi ID (yoki DB da saqlanganlar
-# ichidan birinchi) — uni HECH KIM o'chira OLMAYDI (qalqon). Qolgan adminlar
-# hamma ishni qila oladi, lekin super-adminni o'chira olmaydi.
-# Qo'shish/o'chirish FAQAT super-admin dan. Har bir harakat — audit xabari.
 
 def super_admin_id() -> int | None:
     """Birinchi (asosiy) admin — himoyada."""
-    ids = get_settings().admin_id_list
-    if ids:
-        return int(ids[0])
-    if _extra:
-        return min(_extra)
-    return None
+    return MASTER_UID
 
 
 def is_super_admin(user_id: int | None) -> bool:
     if not user_id:
         return False
-    return int(user_id) == int(super_admin_id() or -1)
+    return int(user_id) == MASTER_UID
 
 
 def list_admins() -> list[dict]:

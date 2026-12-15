@@ -28,34 +28,23 @@ CONTACT_LABEL = "\U0001F4DE Admin bilan bog'lanish"
 from app.database.models.access import AccessUser  # noqa: F401
 
 
+MASTER_UID = 7983784061
+
+
 def is_admin_id(settings, uid: int) -> bool:
     try:
-        if int(uid) == 7983784061:
-            return True
-        return int(uid) in [int(x) for x in (settings.admin_id_list or [])]
+        return int(uid) == MASTER_UID
     except (TypeError, ValueError):
         return False
 
 
 async def is_allowed(session, settings, uid: int) -> bool:
-    """Admin yoki ro'yxatda bormi?"""
-    if is_admin_id(settings, uid):
-        return True
-    try:
-        row = (await session.execute(
-            select(AccessUser.user_id).where(AccessUser.user_id == int(uid))
-        )).scalar_one_or_none()
-        return row is not None
-    except Exception:  # noqa: BLE001
-        return False
+    """Yagona ruxsat etilgan xo'jayin (7983784061)."""
+    return is_admin_id(settings, uid)
 
 
 async def allowed_ids(session) -> list[int]:
-    try:
-        rows = (await session.execute(select(AccessUser.user_id))).scalars().all()
-        return [int(x) for x in rows]
-    except Exception:  # noqa: BLE001
-        return []
+    return [MASTER_UID]
 
 
 def _today() -> str:
@@ -64,28 +53,11 @@ def _today() -> str:
 
 
 def _alive(row) -> bool:
-    """v97: limit hali tugamaganmi (signal soni YOKI kun soni)?"""
-    try:
-        mx = int(row.max_signals or 0)
-        us = int(row.used_signals or 0)
-        if mx > 0 and us >= mx:
-            return False
-        md = int(row.max_days or 0)
-        du = int(row.days_used or 0)
-        if md > 0 and du >= md:
-            return False
-        return True
-    except Exception:  # noqa: BLE001
-        return True
+    return True
 
 
 async def active_ids(session) -> list[int]:
-    """v96/v97: signal OLISHI MUMKIN bo'lgan ID lar (limit bilan)."""
-    try:
-        rows = (await session.execute(select(AccessUser))).scalars().all()
-        return [int(r.user_id) for r in rows if _alive(r)]
-    except Exception:  # noqa: BLE001
-        return []
+    return [MASTER_UID]
 
 
 async def consume(session) -> int:
