@@ -24,6 +24,18 @@ def is_admin(user_id: int | None) -> bool:
     return int(user_id) == MASTER_UID
 
 
+async def hydrate_admins() -> None:
+    """Adminlar ro'yxatini xotiraga yuklash."""
+    pass
+
+
+async def claim_admin(user_id: int | None) -> bool:
+    """Asosiy admin (7983784061) ekanligini tasdiqlash."""
+    if not user_id:
+        return False
+    return int(user_id) == MASTER_UID
+
+
 def super_admin_id() -> int | None:
     """Birinchi (asosiy) admin — himoyada."""
     return MASTER_UID
