@@ -29,13 +29,13 @@ SELL_WORDS = re.compile(
 _IDEA_RE = re.compile(
     r"korreksiya|korrektsiya|correction|retrace|retracement|retest|"
     r"oqib|kelishi|kutiladi|kutamiz|kutaver|idea|setup|asosiy|"
-    r"looking|wait\s*for|target|maqsad|borishi|yetishi|yetadi|"
+    r"looking|wait\s*for|target|borishi|yetishi|yetadi|"
     r"boradi|yetib|keladi",
     re.I,
 )
 _TOWARD_RE = re.compile(
     r"oqib|kelishi|boradi|yetadi|yetishi|borishi|yetib|keladi|"
-    r"target|maqsad|borishi\s*kerak",
+    r"target|borishi\s*kerak",
     re.I,
 )
 
@@ -370,13 +370,20 @@ INV_SL = re.compile(
 
 
 def _gold_levels(raw: str | None) -> list[float]:
-    """Matndagi barcha 4 xonali oltin narxlar (4250), yil (2026) emas."""
+    """Matndagi barcha 4 xonali oltin narxlar (4250), yil (2026) emas.
+    v140: $ yoki dollar belgisiga ega summalar (1000$, 5000$) kiritilmaydi."""
     out: list[float] = []
-    for m in re.finditer(r"(?<![A-Za-z0-9.])(\d{4}(?:[.,]\d{1,3})?)(?!\d)", raw or ""):
+    text = raw or ""
+    for m in re.finditer(r"(?<![A-Za-z0-9.])(\d{4}(?:[.,]\d{1,3})?)(?!\d)", text):
         v = _to_float(m.group(1))
         if not v:
             continue
         if 2020 <= v <= 2035:
+            continue
+        start, end = m.start(), m.end()
+        after = text[end:min(len(text), end + 8)]
+        before = text[max(0, start - 5):start]
+        if "$" in before or "$" in after or "usd" in after.lower() or "balans" in after.lower():
             continue
         if 1800 <= v <= 5600:
             out.append(v)
@@ -741,6 +748,14 @@ def parse_signal(text: str | None) -> ParsedSignal | None:
     v115: darajali format topilmasa (entry/SL/TP/zona yo'q) —
     "buy now"/"sell now" (BARE) ga tushadi.
     """
+    if not text or not str(text).strip():
+        return None
+    try:
+        from app.services.channel_real import looks_ad
+        if looks_ad(text):
+            return None
+    except Exception:
+        pass
     cleaned = _pre_normalize_signal_text(text)
     p = _parse_levels_full(cleaned)
     if p is not None and (p.entry or p.sl or p.tp or p.tps
@@ -814,17 +829,14 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
     if not direction:
         if idea and (symbol or gold_lvl):
             symbol = symbol or "XAUUSDT"
-            toward = bool(_TOWARD_RE.search(raw))
             down = len(SELL_WORDS.findall(raw))
             up = len(BUY_WORDS.findall(raw))
             if down and not up:
                 direction = "SELL"
             elif up and not down:
                 direction = "BUY"
-            elif toward:
-                direction = "SELL"
             else:
-                direction = "BUY"
+                return None
         else:
             return None
     if not direction:

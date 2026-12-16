@@ -40,18 +40,30 @@ _AD_WORDS: tuple[str, ...] = (
     "partner code", "potnor", "invitation", "zero spread", "fast execution",
     "honest broker", "demo account", "welcome bonus", "sponsor", "vps",
     "account type", "margin call", "stop out", "deriv",
+    "shot olinadi", "shot boshqar", "hisob boshqar", "login parol",
+)
+
+_SCAM_OR_SHOT_PAT = re.compile(
+    r"(?:\bshot\s*olinadi\b|\bshot\s*boshqar|\bhisob\s*boshqar|\bhisob\s*olinadi\b|"
+    r"\blogin\s*(?:va\s*)?parol|\blogin/parol|\blogin,\s*parol|\blogin\s*paroli|"
+    r"\b1\s*kishidan\b|\bminimal\s*\d+.*balans|\bdepozit\s*ko[\'`]?paytir|"
+    r"\bpul\s*ko[\'`]?paytir|\bfoyda\s*taqsimoti|\bshot\s*ochib\b|\bshot\s*ochiladi\b|"
+    r"\bbalans\s*boshqar|\bvip\s*shot\b|\bhisob\s*ochib\b)",
+    re.I,
 )
 
 
 def looks_ad(text: str | None) -> bool:
-    """v109: reklama/broker postimi? KAMIDA 2 XIL reklama so'zi bo'lganida.
+    """v109/v140: reklama/broker/shot boshqarish postimi?
 
-    Bitta so'z (masalan «bank» obyektiv kontekstda) signalni o'ldirmasligi
-    kerak — shuning uchun chegara 2 ta FARQ qiladigan so'z.
+    Shot boshqarish yoki firibgarlik kalit so'zlari bo'lsa darhol True.
+    Boshqa broker so'zlari uchun kamida 2 xil so'z kerak.
     """
     s = (text or "").lower()
     if not s.strip():
         return False
+    if _SCAM_OR_SHOT_PAT.search(s):
+        return True
     hits: set[str] = set()
     for w in _AD_WORDS:
         if w in s:

@@ -834,7 +834,9 @@ _NOW_RE = re.compile(r"\b(now|hozir|hozirda|bozordan|market)\b", re.I)
 
 _V_WARN = re.compile(
     r"\b(fake|feyk|aldan|aldanib|zagon|pul\s*ko\s*paytir|kopaytirib\s*ber|"
-    r"ishonib\s*qolmang|tarqating)\b", re.I)
+    r"ishonib\s*qolmang|tarqating|shot\s*olinadi|shot\s*boshqar|hisob\s*boshqar|"
+    r"hisob\s*olinadi|login\s*(?:va\s*)?parol|login/parol|1\s*kishidan|"
+    r"minimal\s*\d+.*balans|depozit\s*ko\s*paytir|foyda\s*taqsimoti)\b", re.I)
 
 _EDU_RULE = re.compile(
     r"(sl\s*ga\s*tegsa|sl\s*tegsa|bekor\s*bo[`']?ladi|kutamiz|kutib\s*turamiz|kuzatamiz|"

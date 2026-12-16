@@ -1470,6 +1470,16 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                 if _now124 and _ref95:
                     _mid124 = round((_lo95 + _hi95) / 2.0, 2)
                     _far124 = abs(_mid124 - float(_ref95)) / max(float(_ref95), 1e-9)
+                    if _far124 > 0.03:
+                        # v140: narx 3% dan ortiq uzoqda bo'lsa (masalan oltinda >110$ yoki 40.5% farq) —
+                        # bu 100% OCR xatosi yoki soxta reklama soni. WAIT QILINMAYDI, bekor qilinadi!
+                        signal.entry_mode = "NO"
+                        signal.entry_status = "REJECTED"
+                        signal.entry_skip = f"zona narxdan juda uzoq ({_far124 * 100:.1f}%), soxta/OCR xatosi"
+                        await session.commit()
+                        logger.warning("[CH] #%s SKALA-RAD: zona %.2f-%.2f, joriy narx %.2f (%.1f%%) — bekor qilindi",
+                                       signal.id, _lo95, _hi95, float(_ref95), _far124 * 100)
+                        return "no"
                     if _far124 > 0.015:
                         # skala himoyasi: zona narxdan ancha uzoq — OCR xato
                         # ehtimoli; kirilmaydi, DIQQAT bilan 60 daq kutiladi.
@@ -1563,6 +1573,17 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                                 signal.id, fill_val, float(signal.tp1 or 0))
                     return "filled"
                 # narx hali zonaga kelmadi — kutiladi (tez tik 2 s da tekshiradi)
+                _mid_z = round((_lo95 + _hi95) / 2.0, 2)
+                _far_z = abs(_mid_z - float(_ref95)) / max(float(_ref95), 1e-9)
+                if _far_z > 0.03:
+                    # v140: narx 3% dan ortiq uzoqda bo'lsa — bekor qilinadi, WAIT bo'lmaydi
+                    signal.entry_mode = "NO"
+                    signal.entry_status = "REJECTED"
+                    signal.entry_skip = f"zona narxdan juda uzoq ({_far_z * 100:.1f}%), soxta/OCR xatosi"
+                    await session.commit()
+                    logger.warning("[CH] #%s SKALA-RAD: zona %.2f-%.2f, joriy narx %.2f (%.1f%%) — bekor qilindi",
+                                   signal.id, _lo95, _hi95, float(_ref95), _far_z * 100)
+                    return "no"
                 signal.entry_mode = "SIGNAL"
                 signal.entry_status = "WAIT"
                 signal.entry = round((_lo95 + _hi95) / 2.0, 2)
