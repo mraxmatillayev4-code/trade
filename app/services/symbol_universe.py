@@ -46,6 +46,9 @@ async def universe_prices() -> list:
         sym = str(r.get("symbol") or "").replace("_", "")
         if not sym.endswith("USDT"):
             continue
+        # v140: Stock tokenlarni (HYUNDAISTOCKUSDT, TESLASTOCKUSDT va h.k.) mutlaqo chetlatamiz!
+        if "STOCK" in sym.upper():
+            continue
         try:
             px = float(r.get("lastPrice") or 0.0)
             qv = float(r.get("amount24") or r.get("quoteVolume") or 0.0)

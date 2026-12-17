@@ -194,22 +194,21 @@ def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[boo
 
     # Bir nuqtali zona (masalan "now 4150")
     if abs(hi - lo) < 1e-9:
-        if d == "BUY" and px <= lo + 0.30:
+        if d == "BUY" and px <= lo + 1.50:
             return True, px
-        if d == "SELL" and px >= hi - 0.30:
+        if d == "SELL" and px >= hi - 1.50:
             return True, px
         return False, 0.0
 
     # 2-sonli zona:
     if d == "BUY":
-        # BUY uchun: Narx hi dan yuqorida bo'lsa (masalan 3699 > 3697) — HECH QACHON kirmaydi!
-        # Faqat zona ichiga tushganda kiradi!
-        if (lo - 0.30) <= px <= hi:
+        # v140: 1.50$ (15 pip) adolatli spred va tebranish buferi.
+        # Masalan zona 3672-3677 bo'lganda, narx 3678.30 bo'lsa kiradi (+120 pip foydani boy bermaydi).
+        # Lekin 3699 > 3697 kabi uzoq quvish bo'lmaydi (hi + 1.50 dan balandda kirmaydi).
+        if (lo - 0.50) <= px <= (hi + 1.50):
             return True, px
     elif d == "SELL":
-        # SELL uchun: Narx lo dan pastda bo'lsa — HECH QACHON kirmaydi!
-        # Faqat zona ichiga ko'tarilganda kiradi!
-        if lo <= px <= (hi + 0.30):
+        if (lo - 1.50) <= px <= (hi + 0.50):
             return True, px
     else:
         if lo <= px <= hi:

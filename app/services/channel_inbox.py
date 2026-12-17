@@ -921,7 +921,9 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
         # v101: symbol YOZILMAGAN scalp signal — jonli narxlar bo'yicha topamiz
         try:
             from app.services import symbol_universe as _SU101
+            _known140 = str(getattr(parsed, "symbol", "") or "").upper()
             if (parsed is not None and parsed.direction
+                    and _known140 not in ("XAUUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "EURUSDT")
                     and not _SU101.has_symbol_word(text or "")):
                 _zlo = float(getattr(parsed, "zone_low", 0) or 0)
                 _zhi = float(getattr(parsed, "zone_high", 0) or 0)
@@ -1246,7 +1248,10 @@ async def _active_signals_count(session, direction: str | None = None) -> int:
     except Exception as exc:  # noqa: BLE001
         logger.warning("[CH] ochiq lotlar sanovi: %s", exc)
     try:
-        q2 = select(func.count(Signal.id)).where(Signal.is_active.is_(True))
+        q2 = select(func.count(Signal.id)).where(
+            Signal.is_active.is_(True),
+            Signal.entry_status == "FILLED",
+        )
         if direction:
             q2 = q2.where(Signal.direction == direction)
         r2 = await session.execute(q2)
@@ -1981,6 +1986,23 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         except Exception as _b115:  # noqa: BLE001
             logger.warning("[CH] v115 bare sl: %s", _b115)
 
+    # ============ v140: Pipslar bo'yicha SL va TP ni haqiqiy kirish narxidan hisoblash ============
+    try:
+        from app.engine.sizing import pip_size as _PSZ140
+        _pip140 = float(_PSZ140(symbol) or 0.1)
+        _sl_p = getattr(parsed, "sl_pips", None)
+        if entry and _sl_p and (getattr(parsed, "sl", None) is None or float(parsed.sl or 0) <= 0):
+            _sg_sl = 1.0 if direction == Direction.SELL else -1.0
+            parsed.sl = round(float(entry) + _sg_sl * float(_sl_p) * _pip140, 2)
+        _tp_p = getattr(parsed, "tps_pips", None)
+        if entry and _tp_p and not getattr(parsed, "tps", None):
+            _sg_tp = -1.0 if direction == Direction.SELL else 1.0
+            parsed.tps = [round(float(entry) + _sg_tp * float(pv) * _pip140, 2) for pv in _tp_p[:5]]
+            if parsed.tps:
+                parsed.tp = parsed.tps[0]
+    except Exception as _pips_err:
+        logger.warning("[CH] pip sl/tp hisoblash xatosi: %s", _pips_err)
+
     # ============ v138: SL aytilmagan bo'lsa — 1:3 Auto-SL ============
     if getattr(parsed, "sl", None) is None and (getattr(parsed, "tp", None) or getattr(parsed, "tps", None)):
         try:
@@ -2077,8 +2099,37 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         f"Kirish kutilishi: {_kwait1860} daqiqa (v124)\n"
         f"<code>{snippet}</code>"
     )
-    # v67: qarama-qarshi yo'nalish ochiq bo'lsa — yangi signal OLINMAYDI
-    # (bir vaqtda 2 SELL + 1 BUY real savdoda o'ynalmaydi).
+    # v67/v140: qarama-qarshi yo'nalish ochiq bo'lsa — yangi signal OLINMAYDI.
+    # Lekin agar avvalgi signal faqat KUTILMOQDA (WAIT) bo'lib, MT5 da hali
+    # ochilmagan bo'lsa — KUTISH BEKOR QILINADI va yangi signalga yo'l beriladi!
+    try:
+        from app.database.models.signal import Signal as _SigModel
+        _other_d = "SELL" if direction.value == "BUY" else "BUY"
+        q_wait = select(_SigModel).where(
+            _SigModel.is_active.is_(True),
+            _SigModel.direction == _other_d,
+            _SigModel.entry_status == "WAIT",
+        )
+        r_wait = list((await session.execute(q_wait)).scalars().all())
+        for ws in r_wait:
+            ws.entry_status = "CANCELLED"
+            ws.is_active = False
+            ws.close_reason = f"BEKOR: qarama-qarshi {direction.value} signali keldi"
+            logger.info("[CH] #%s kutayotgan %s signali bekor qilindi (yangi %s keldi)",
+                        ws.id, ws.direction, direction.value)
+            if _notifier:
+                try:
+                    await _notifier.send_event(
+                        f"⚠️ <b>{ws.symbol} {ws.direction}</b> kutish bekor qilindi:\n"
+                        f"   Bozorda yangi {direction.value} signali keldi ({_esc(src)})."
+                    )
+                except Exception:
+                    pass
+        if r_wait:
+            await session.commit()
+    except Exception as _w_err:
+        logger.warning("[CH] wait bekor qilishda xato: %s", _w_err)
+
     try:
         _opp, n_other, other_dir = await _opposite_blocked(session, direction.value)
         if _opp:

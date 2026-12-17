@@ -150,6 +150,9 @@ class ParsedSignal:
     zone_high: float | None = None
     # v84: kirish qayerdan olindi — TEXT | CTX | PIPS ("" = aytilmagan)
     entry_src: str = ""
+    # v140: pip shaklidagi SL va TP masofalari (kirish narxi bo'lmaganda)
+    sl_pips: float | None = None
+    tps_pips: list[float] = field(default_factory=list)
 
 
 def _to_float(s: str | None) -> float | None:
@@ -428,9 +431,19 @@ def refine_idea(p: ParsedSignal | None, ref: float | None = None) -> ParsedSigna
 
 def ref_from_text(raw: str | None) -> float | None:
     """Matndagi to'liq narx (4324) — qisqa zona (28-32) ni tiklash uchun.
-    43011 kabi 5 xonali xato oltin narx emas."""
+    43011 kabi 5 xonali xato oltin narx emas.
+    v140: pips, $, dollar raqamlari (200 pips, 500$) narx deb olinmaydi!"""
+    text = raw or ""
     nums: list[float] = []
-    for m in re.finditer(NUM, raw or ""):
+    for m in re.finditer(NUM, text):
+        start, end = m.start(), m.end()
+        after = text[end:min(len(text), end + 10)]
+        before = text[max(0, start - 5):start]
+        # Pips masofasi (200 pips, 50 pips, 20 pip) yoki dollar ($500) bo'lsa — narx EMAS!
+        if re.search(r"^(?:\s*[-–])?\s*(?:pips?|pip|punkt|point|%|\$)", after, re.I):
+            continue
+        if "$" in before or "$" in after or "usd" in after.lower() or "balans" in after.lower():
+            continue
         v = _to_float(m.group(1))
         if v and v >= 200:
             nums.append(v)
@@ -439,7 +452,7 @@ def ref_from_text(raw: str | None) -> float | None:
     goldish = [v for v in nums if 1800 <= v <= 5600]
     if goldish:
         return max(goldish)
-    return max(nums)
+    return None
 
 
 def snap_price(n: float | None, ref: float | None) -> float | None:
@@ -492,7 +505,9 @@ def snap_parsed(p: ParsedSignal | None, ref: float | None) -> ParsedSignal | Non
         if p.zone_low and p.zone_high:
             p.entry = (p.zone_low + p.zone_high) / 2.0
         elif not _TOWARD_RE.search(p.raw or ""):
-            p.entry = float(ref)
+            # v140: Oltin uchun 1000 dan kichik sonlar kirish narxi bo'la olmaydi
+            if float(ref) >= 1000 or (p.symbol or "").upper() != "XAUUSDT":
+                p.entry = float(ref)
     return refine_idea(p, ref)
 
 
@@ -935,8 +950,11 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
         if _lt:
             tps = [_lt]
             tp = _lt
-    # v107/v138: TP yoki SL pip bilan berilgan bo'lsa (masalan "Tp1 - 50 pips", "SL - 30 pips") narxga o'girish
+    # v107/v138/v140: TP yoki SL pip bilan berilgan bo'lsa (masalan "Tp1 - 50 pips", "SL - 20 pips")
     _pips7 = _collect_pip_tps(raw)
+    _pip_sl_m = _PIP_SL.search(raw)
+    _sl_pv = float(_pip_sl_m.group(1).replace(",", ".")) if _pip_sl_m else None
+
     if _pips7 and entry and direction:
         from app.engine.sizing import pip_size as _ps_fn
         _psz = _ps_fn(symbol or "XAUUSD")
@@ -944,10 +962,8 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
         tps = [round(float(entry) + _sg7 * pv * _psz, 2) for pv in _pips7[:5]]
         tp = tps[0]
 
-    _pip_sl_m = _PIP_SL.search(raw)
-    if _pip_sl_m and entry and direction and not sl:
+    if _sl_pv and entry and direction and not sl:
         try:
-            _sl_pv = float(_pip_sl_m.group(1).replace(",", "."))
             from app.engine.sizing import pip_size as _ps_fn
             _psz = _ps_fn(symbol or "XAUUSD")
             _sg_sl = -1.0 if direction == "BUY" else 1.0
@@ -992,7 +1008,7 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
 
     px = entry or sl or gold_lvl
     symbol = fit_symbol(symbol, px) or symbol
-    _e_src = "TEXT" if (entry or zlo or zhi) else ""
+    _e_src = "TEXT" if (entry or zlo or zhi) else ("PIPS" if (_pips7 or _sl_pv) else "")
     got = ParsedSignal(
         direction=direction,
         symbol=symbol,
@@ -1006,6 +1022,8 @@ def _parse_levels_full(text: str | None) -> ParsedSignal | None:
         zone_low=zlo,
         zone_high=zhi,
         entry_src=_e_src,
+        sl_pips=_sl_pv,
+        tps_pips=_pips7 or [],
     )
     return refine_idea(got, ref)
 
