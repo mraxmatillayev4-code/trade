@@ -272,6 +272,8 @@ def _parse_extract(raw: str) -> dict | None:
         return None
     if entry is None and (zlo is None or zhi is None):
         return None
+    if entry is None and zlo is not None and zhi is not None:
+        entry = (zlo + zhi) / 2.0
     def _f(v):
         try:
             return float(v) if v not in (None, "") else None
@@ -369,7 +371,7 @@ _CHAT_SYS = (
     "   • Avto-savdo, risk foizi, rejim, filtrlar.\n"
     "5) ULANGAN KANALLAR: Kanallar ro'yxati, Telethon kuzatuvi, oxirgi kelgan postlar.\n"
     "6) JONLI BOZOR: Oltin (XAUUSD) ning MT5 dagi jonli narxi.\n"
-    "7) OXIRGI YANGILANISH: Kontekstdagi oxirgi versiya (57_AI-213) va rasmiy changelog ma'lumotlari.\n"
+    "7) OXIRGI YANGILANISH: Kontekstdagi oxirgi versiya (58_AI-214) va rasmiy changelog ma'lumotlari.\n"
     "8) JONLI METEO VA OB-HAVO (100% ANIQ HARORAT):\n"
     "   • Agar kontekstda Jonli Meteo-Stansiya ma'lumoti bo'lsa, FAQAT va FAQAT o'sha keltirilgan aniq harorat (°C), tana his qilishi, namlik va shamolga tayanib javob ber!\n"
     "   • ASLO o'zingdan taxminiy ijobiy harorat (+2°C..+6°C) to'qima! Ayni paytda qish fasli va stansiyadagi haqiqiy harorat (masalan -1°C, -4°C sovuq) ekanini aniq ko'rsatkich bilan tabiiy va do'stona aytib ber.\n\n"

@@ -692,9 +692,13 @@ def _parse_now(raw: str):
         logger.warning('[CH] lokal AI: %s', _e)
     if p is None:
         return None
+    if (p.entry is None or float(p.entry or 0) <= 0) and p.zone_low is not None and p.zone_high is not None:
+        p.entry = round((float(p.zone_low) + float(p.zone_high)) / 2.0, 2)
     ref = ref_from_text(raw) or _last_px(p.symbol)
     if ref:
         p = snap_parsed(p, ref)
+    if (p.entry is None or float(p.entry or 0) <= 0) and p.zone_low is not None and p.zone_high is not None:
+        p.entry = round((float(p.zone_low) + float(p.zone_high)) / 2.0, 2)
     return p
 
 
@@ -978,6 +982,13 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
                     from app.services.channel_ai import _from_real as _FR102
                     _ai_p = _FR102(_gv, _cand_text)
                     if _ai_p and _ai_p.direction and _ai_p.symbol:
+                        if (_ai_p.entry is None or float(_ai_p.entry or 0) <= 0) and _ai_p.zone_low is not None and _ai_p.zone_high is not None:
+                            _ai_p.entry = round((float(_ai_p.zone_low) + float(_ai_p.zone_high)) / 2.0, 2)
+                        if (_ai_p.entry is None or float(_ai_p.entry or 0) <= 0) and cur and cur.entry:
+                            _ai_p.entry = cur.entry
+                        if (_ai_p.zone_low is None or _ai_p.zone_high is None) and cur and cur.zone_low and cur.zone_high:
+                            _ai_p.zone_low = cur.zone_low
+                            _ai_p.zone_high = cur.zone_high
                         parsed = _ai_p
                         _ai_first_done = True
                         logger.info(
@@ -1592,7 +1603,7 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                 # narx zona ICHIGA qaytganda shu zonadan kiriladi.
                 # Masofa cheklovi YO'Q (2-a), muddat — Toshkent kuni oxirigacha
                 # (1-a), xabardorlik kartasi YUBORILADI (3-ha).
-                if _oshti115:
+                if _oshti115 and str(ch.get("kind", "")) != "manual":
                     # v142: Narx allaqachon SL dan o'tib ketgan bo'lsa (bozor SL dan narida) —
                     # 245 daqiqa kutish NOTO'G'RI! Setup allaqachon buzilgan/eskirgan!
                     # Signal darhol BEKOR QILINADI (karta yuborilmaydi, kutish yo'q).
@@ -2099,6 +2110,9 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
     direction = Direction.BUY if parsed.direction == "BUY" else Direction.SELL
 
     entry = parsed.entry
+    if (entry is None or float(entry or 0) <= 0) and getattr(parsed, "zone_low", None) is not None and getattr(parsed, "zone_high", None) is not None:
+        entry = round((float(parsed.zone_low) + float(parsed.zone_high)) / 2.0, 2)
+        parsed.entry = entry
     atr = 0.0
     df = None
     if _candles is not None:
@@ -2138,7 +2152,7 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
     if not _lv["ok"]:
         logger.warning("[CH] v184 daraja rad: %s — signal EMAS (%s)",
                        _lv["why"], src)
-        return "bad_levels"
+        return f"bad_levels: {_lv['why']}"
     levels_entry = float(_lv["entry"])
     levels_sl = float(_lv["sl"])
 

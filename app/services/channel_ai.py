@@ -154,17 +154,22 @@ def _from_real(v: dict, blob: str) -> ParsedSignal:
     tps = [float(x) for x in (v.get("tps") or [])]
     zone = v.get("zone") or (None, None)
     src = str(v.get("src") or "")
+    zlo = float(zone[0]) if zone and zone[0] is not None else None
+    zhi = float(zone[1]) if zone and zone[1] is not None else None
+    ent = float(v["entry"]) if v.get("entry") is not None else None
+    if ent is None and zlo is not None and zhi is not None:
+        ent = (zlo + zhi) / 2.0
     return ParsedSignal(
         direction=str(v.get("direction") or "BUY"),
         symbol=str(v.get("symbol") or "XAUUSDT"),
         timeframe="1m",
-        entry=(float(v["entry"]) if v.get("entry") is not None else None),
+        entry=ent,
         sl=(float(v["sl"]) if v.get("sl") is not None else None),
         tp=(tps[0] if tps else None),
         tps=tps,
         raw=(blob or "")[:800],
-        zone_low=(float(zone[0]) if zone and zone[0] is not None else None),
-        zone_high=(float(zone[1]) if zone and zone[1] is not None else None),
+        zone_low=zlo,
+        zone_high=zhi,
         # NOW-REF — narx jonli olingan; NOW — bozor narxi ishga tushishda olinadi
         entry_src=("" if src.startswith("NOW") else "TEXT"),
     )

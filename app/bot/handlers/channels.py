@@ -247,6 +247,9 @@ async def on_admin_signal(message: Message) -> None:
                 "Tahlil vaqtida ichki xato chiqdi — loglarga qarang."),
         }
         _matn = _kara.get(status)
+        if not _matn and str(status).startswith("bad_levels"):
+            _why = str(status).split(":", 1)[1].strip() if ":" in str(status) else ""
+            _matn = f"Signal darajalari noto'g'ri ({_why})" if _why else _kara.get("bad_levels")
         if _matn:
             await message.reply(f"ℹ️ <b>Holat:</b> {_matn}", parse_mode="HTML")
         else:
