@@ -691,20 +691,33 @@ class Application:
                             return float(cpx)
                     except Exception:  # noqa: BLE001
                         pass
+                    # 1. Exness MT5 keshdagi yoki jonli broker narxi
+                    try:
+                        from app.services.broker_exness import get_cached_exness_price
+                        ex_px = get_cached_exness_price(sym)
+                        if ex_px and float(ex_px) > 0:
+                            return float(ex_px)
+                    except Exception:  # noqa: BLE001
+                        pass
                     try:
                         from app.services.broker import get_live_broker_price
                         async with _asf116() as _bsess:
                             bpx = await get_live_broker_price(_bsess, sym)
-                        if bpx and float(bpx.get("mid") or 0.0) > 0:
-                            return float(bpx["mid"])
+                        if bpx and float(bpx.get("mid") or bpx.get("price") or 0.0) > 0:
+                            return float(bpx.get("mid") or bpx.get("price"))
                     except Exception:  # noqa: BLE001
                         pass
+                    # 2. Swissquote Gold Spot narxi (haqiqiy USD spot)
                     if needs_mexc(sym):
                         from app.market import spot_quote as _SQ117
                         spx = await _SQ117.fetch_mid()
                         if spx and float(spx) > 0:
                             return float(spx)
-                        return await self.gold.get_last_price(sym)
+                        # 3. MEXC zaxirasi — USDT premiyasini (~5.80$) olib tashlaymiz
+                        mpx = float(await self.gold.get_last_price(sym) or 0.0)
+                        if str(sym).upper().startswith("XAU") and mpx > 1000:
+                            mpx -= 5.80
+                        return mpx
                     return await self.rest.get_last_price(sym)
                 except Exception:  # noqa: BLE001
                     return 0.0

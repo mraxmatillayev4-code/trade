@@ -356,28 +356,30 @@ def resanitize_levels(direction: str, entry: float, sl: float,
 
     src = str(tps_src or "").upper()
     t1, t2, t3 = float(tp1 or 0.0), float(tp2 or 0.0), float(tp3 or 0.0)
-    # v128 (USER QOIDASI, 28-okt): fill paytida TP larni QAYTA HISOBLAMAYMIZ!
-    # Eski xato: kirish narxi siljiganda R345 TP lar YANGI kirishdan qayta
-    # hisoblanardi — kartada kanal TP1 4017.00 turib, ijro 4024.72 (+3R yangi
-    # entrydan) da yopardi (karta va ijro ziddiyat). Endi: karta qaysi TP
-    # larni ko'rsatsa, ijro ham AYNAN shu darajalarda.
-    # TP umuman yo'q (BARE'h yoki buzilgan) bo'lsagina — 1:3/1:4/1:5 hisob.
-    if t1 <= 0 or src == "BARE":
-        from app.services import entry_settings as _ES
-        _r_resan = float(_ES.get_tp_ratio() or 2.5)
-        dist = abs(e - s)
-        t1 = (e + _r_resan * dist) if buy else (e - _r_resan * dist)
-        t2 = t3 = t1
+
+    from app.services import lot_settings as _LS_SZ
+    _p_cfg_sz = _LS_SZ.cached_parts_config()
+    _p1_pips_sz = float(_p_cfg_sz.get("p1_pips", 30.0) or 30.0)
+    _p2_pips_sz = float(_p_cfg_sz.get("p2_pips", 50.0) or 50.0)
+
+    _def_tp1 = round((e + _p1_pips_sz * pip) if buy else (e - _p1_pips_sz * pip), 2 if e > 500 else 5)
+    _def_tp2 = round((e + _p2_pips_sz * pip) if buy else (e - _p2_pips_sz * pip), 2 if e > 500 else 5)
+
+    # v209: TP yo'q yoki PIPS rejimida — Lot 1 (+30 pip) va Lot 2 (+50 pip) qat'iy alohida o'rnatiladi!
+    if t1 <= 0 or src in ("BARE", "PIPS", "R345"):
+        t1 = _def_tp1
+        t2 = _def_tp2
+        t3 = t2
         return {"ok": True, "why": "", "sl": s, "tp1": t1, "tp2": t2, "tp3": t3,
-                "tps_src": "R345"}
-    # TP lar bor — faqat zaxira to'ldirish (yo'q/buzilganlarini YAQIN daraja
-    # bilan to'ldiramiz, asosiy TP1 ga TEGLIMAYMIZ).
-    if not tp_ok(t2):
-        t2 = t3 if tp_ok(t3) else t1
+                "tps_src": "PIPS"}
+
+    # Kanal TP lari bo'lsa ham: Lot 2 TP (t2) HECH QACHON Lot 1 TP (t1) ga teng bo'lmasligi shart!
+    if not tp_ok(t1):
+        t1 = _def_tp1
+    if not tp_ok(t2) or abs(t2 - t1) < 1e-4:
+        t2 = _def_tp2
     if not (t3 > 0 and ((t3 > e) if buy else (t3 < e))):
         t3 = t2
-    if not tp_ok(t1):
-        t1 = t2
     return {"ok": True, "why": "", "sl": s, "tp1": t1, "tp2": t2, "tp3": t3,
             "tps_src": src}
 

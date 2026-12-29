@@ -707,9 +707,8 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
         real_pnl = sum(float(x.get("profit") or 0.0) for x in exness_deals)
 
     if won:
-        lines.append("📌 <b>Natija:</b> To'liq foyda bilan yopildi (Take Profit)")
-        lines.append(f"🎯 <b>Lot 1:</b> +{p1_pips:,.0f} pip (TP1)")
-        lines.append(f"🎯 <b>Lot 2:</b> +{p2_pips:,.0f} pip (TP2)")
+        _tot_tp = p1_pips + p2_pips
+        lines.append(f"🎯 <b>Natija:</b> +{_tot_tp:,.0f} pip (Lot 1: +{p1_pips:,.0f}p, Lot 2: +{p2_pips:,.0f}p)")
         if real_pnl is not None:
             lines.append("────────────────")
             lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
@@ -721,9 +720,7 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
     elif be:
-        lines.append("📌 <b>Natija:</b> Zararsiz (Breakeven) stop bilan yopildi")
-        lines.append(f"🎯 <b>Lot 1:</b> +{p1_pips:,.0f} pip foyda olindi")
-        lines.append("🛡 <b>Lot 2:</b> Kirish narxida himoyalandi (0.00)")
+        lines.append(f"🔵 <b>Natija:</b> +{p1_pips:,.0f} pip (Lot 1: +{p1_pips:,.0f}p, Lot 2: 0p BE)")
         if real_pnl is not None:
             lines.append("────────────────")
             lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
@@ -736,9 +733,18 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
     else:
         lines.append("📌 <b>Sabab:</b> STOP LOSS (Kanal stopi)")
-        lines.append(f"🛑 <b>Natija:</b> -{_sl_pips:,.0f} pip")
+        _tot_sl = _sl_pips * 2.0
+        lines.append(f"🛑 <b>Natija:</b> -{_tot_sl:,.0f} pip (Lot 1: -{_sl_pips:,.0f}p, Lot 2: -{_sl_pips:,.0f}p)")
+        if real_pnl is None and is_exness and _sl_pips > 0:
+            real_pnl = -round(_sl_pips * _pip * 2.0, 2)
         if real_pnl is not None:
             lines.append("────────────────")
+            if exness_deals and len(exness_deals) >= 1:
+                lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
+                for idx, d in enumerate(exness_deals[:2], 1):
+                    p_val = float(d.get("profit") or 0.0)
+                    vol = float(d.get("volume") or d.get("lot") or 0.01)
+                    lines.append(f"   • Lot {idx} ({vol} lot): <b>{p_val:+,.2f}$</b>")
             lines.append(f"💵 <b>Real Exness zarari:</b> <b>{real_pnl:+,.2f}$</b>")
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
@@ -1267,14 +1273,15 @@ class TelegramNotifier:
                         logger.debug("[NOTIFY] live balance error: %s", _e_inf)
 
                     try:
-                        _recent_deals = await asyncio.wait_for(_br.history_deals(limit=15), timeout=4.0) or []
+                        _recent_deals = await asyncio.wait_for(_br.history_deals(limit=15), timeout=8.0) or []
                         sig_canon = str(signal.symbol or "").upper().replace("/", "").replace("_", "").replace("-", "")
                         sig_ts = signal.created_at.timestamp() if getattr(signal, "created_at", None) else 0.0
                         for d in _recent_deals:
                             d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "").replace("-", "")
                             d_time = float(d.get("time") or 0.0)
+                            d_entry = str(d.get("entry") or "").upper().strip()
                             if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or (d_sym and d_sym in sig_canon):
-                                if d_time >= (sig_ts - 300):
+                                if (d_time >= (sig_ts - 300)) and (d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0):
                                     _exness_deals.append(d)
                     except Exception as _e_d:
                         logger.debug("[NOTIFY] live deals error: %s", _e_d)

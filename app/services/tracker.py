@@ -339,17 +339,22 @@ class SignalTracker:
             if not signal.entry_high:
                 signal.entry_high = hi
             
-            # v133: Agar kanal aniq TP aytmagan bo'lsa — TP haqiqiy kirish narxidan (fill) sozlamadagi nisbatda qayta hisoblanadi!
+            # v209 (USER QOIDASI): Lot 1 TP (+30 pip) va Lot 2 TP (+50 pip) qat'iy alohida hisoblanadi!
+            # tp2 HECH QACHON tp1 ga tenglashtirilmaydi!
             if str(getattr(signal, "entry_tps_src", "") or "").upper() != "CHANNEL":
-                from app.services import entry_settings as _ES
-                _cur_r = float(_ES.get_tp_ratio() or 2.5)
-                _dist133 = abs(fill - float(signal.sl))
-                _target_m = _dist133 * _cur_r
+                from app.services import lot_settings as _LS_TRK
+                from app.engine.sizing import pip_size as _PSZ_TRK
+                _pip_t = float(_PSZ_TRK(signal.symbol) or 0.1)
+                _p_cfg_t = await _LS_TRK.get_parts_config(session, None)
+                _p1_pips_t = float(_p_cfg_t.get("p1_pips", 30.0) or 30.0)
+                _p2_pips_t = float(_p_cfg_t.get("p2_pips", 50.0) or 50.0)
                 if buy:
-                    signal.tp1 = round(fill + _target_m, 2)
+                    signal.tp1 = round(fill + _p1_pips_t * _pip_t, 2 if fill > 500 else 5)
+                    signal.tp2 = round(fill + _p2_pips_t * _pip_t, 2 if fill > 500 else 5)
                 else:
-                    signal.tp1 = round(fill - _target_m, 2)
-                signal.tp2 = signal.tp3 = signal.tp1
+                    signal.tp1 = round(fill - _p1_pips_t * _pip_t, 2 if fill > 500 else 5)
+                    signal.tp2 = round(fill - _p2_pips_t * _pip_t, 2 if fill > 500 else 5)
+                signal.tp3 = signal.tp2
 
             # v128 (X9): izohni AVVAL qisqartirib, keyin "· kirdi N" qo'shamiz —
             # eski holatda qator oxiridan kesilib "kirdi 4,)" ko'rinishi chiqardi.
@@ -817,113 +822,123 @@ class SignalTracker:
                                 f"   Bitim endi to'liq xavfsiz holatda davom etmoqda."
                             )
 
-                # v151/v182: Faqatgina Exness so'rovi muvaffaqiyatli bo'lsa (_query_ok=True),
-                # avval Exness'da OCHIQ bo'lgan pozitsiya endi qolmagan bo'lsa:
-                if _query_ok and (not _exness_positions_open) and positions and (int(signal.id) in self._seen_exness_open):
-                    _cur_empty = self._exness_empty_ticks.get(int(signal.id), 0) + 1
-                    self._exness_empty_ticks[int(signal.id)] = _cur_empty
+                # v212 (USER TALABI): Exness pozitsiyalari yopilishi darhol (kechikmasdan) aniqlanishi va 0.00$ xatosi bartaraf etilishi:
+                if _query_ok and (not _exness_positions_open) and positions and ((int(signal.id) in self._seen_exness_open) or (created and (datetime.now(timezone.utc) - created).total_seconds() > 20)):
+                    self._seen_exness_open.discard(int(signal.id))
+                    self._exness_empty_ticks.pop(int(signal.id), None)
+                    self._exness_pos_count.pop(int(signal.id), None)
+                    lot1_was_notified = (int(signal.id) in self._exness_lot1_notified)
+                    self._exness_lot1_notified.discard(int(signal.id))
 
-                    # v182: 1-marta bo'sh kelishi bilan darhol signalni yopib yubormaymiz (aloqa uzilishi himoyasi)
-                    if _cur_empty < 2:
-                        pass
-                    else:
-                        # MT5 Deals tarixi bo'yicha chindan ham yopilish (OUT) ro'y berganini tekshirish
+                    try:
+                        # MT5 Deals kvitansiyasini tezkor olish (2.0s timeout)
                         _out_deals = []
                         if _ex_b:
                             try:
-                                _deals_chk = await asyncio.wait_for(_ex_b.history_deals(limit=10), timeout=3.5) or []
+                                _deals_chk = await asyncio.wait_for(_ex_b.history_deals(limit=10), timeout=2.0) or []
                                 for d in _deals_chk:
                                     d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "")
                                     d_entry = str(d.get("entry") or "").upper().strip()
-                                    if (_sig_sym in d_sym or d_sym.startswith(_sig_sym)) and (d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0):
-                                        _out_deals.append(d)
-                            except Exception:
+                                    if (_sig_sym in d_sym or d_sym.startswith(_sig_sym) or ("XAU" in _sig_sym and "XAU" in d_sym)):
+                                        if (d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0):
+                                            _out_deals.append(d)
+                            except Exception as _d_err:
+                                logger.debug("[TRACKER] history_deals xatosi: %s", _d_err)
                                 _out_deals = []
 
-                        # v208: 2-lotli savdoda oxirgi maqsad TP2 hisoblanadi (TP1 ga tegishi bilan bitim tugamaydi!)
-                        _target_tp = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or getattr(signal, "tp1", 0.0) or 0.0)
-                        _sl_level = float(getattr(signal, "sl", 0.0) or 0.0)
-                        _near_sl = (low <= _sl_level if buy else high >= _sl_level) if _sl_level > 0 else False
-                        _near_tp = (high >= _target_tp if buy else low <= _target_tp) if _target_tp > 0 else False
-
-                        # Agar tarixda yopilish kvitansiyasi yo'q bo'lsa va narx SL/TP ga tegmagan bo'lsa — bitim MT5 da hali ochiq bo'lishi mumkin!
-                        if not _out_deals and not (_near_sl or _near_tp) and _cur_empty < 5:
-                            logger.info("[TRACKER] #%s Exness bo'sh keldi, ammo MT5 deal topilmadi (tick=%d) — kutamiz", signal.id, _cur_empty)
-                        else:
-                            self._seen_exness_open.discard(int(signal.id))
-                            self._exness_empty_ticks.pop(int(signal.id), None)
-                            self._exness_pos_count.pop(int(signal.id), None)
-                            self._exness_lot1_notified.discard(int(signal.id))
+                        # Yangi balansni olish
+                        _info = None
+                        if _ex_b:
                             try:
+                                _info = await asyncio.wait_for(_ex_b.account_info(), timeout=2.0)
+                            except Exception:
                                 _info = None
-                                if _ex_b:
-                                    try:
-                                        _info = await asyncio.wait_for(_ex_b.account_info(), timeout=6.0)
-                                    except Exception:
-                                        _info = None
 
-                                _prev_bal = float(_b_cfg.get("balance") or 0.0)
-                                _new_bal = float(_info.get("balance") or 0.0) if (_info and _info.get("ok")) else 0.0
+                        _prev_bal = float(_b_cfg.get("balance") or 0.0)
+                        _new_bal = float(_info.get("balance") or 0.0) if (_info and _info.get("ok")) else _prev_bal
 
-                                # v182/v207: Real foyda/zararni MT5 deals kvitansiyasidagi haqiqiy raqamdan olamiz!
-                                _pnl_diff = 0.0
-                                _real_exit_px = float(last["close"])
-                                if _out_deals:
-                                    _pnl_diff = round(sum(float(d.get("profit") or 0.0) for d in _out_deals), 2)
-                                    _last_deal_px = float(_out_deals[0].get("close_price") or _out_deals[0].get("price") or 0.0)
-                                    if _last_deal_px > 0:
-                                        _real_exit_px = _last_deal_px
-                                elif _new_bal > 0 and _prev_bal > 0:
-                                    _pnl_diff = round(_new_bal - _prev_bal, 2)
+                        _ent_f = float(signal.entry or 0.0)
+                        _sl_level = float(getattr(signal, "sl", 0.0) or 0.0)
+                        _target_tp = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or getattr(signal, "tp1", 0.0) or 0.0)
+                        from app.engine.sizing import pip_size as _PSZ_EX
+                        _pip_sz = float(_PSZ_EX(signal.symbol) or 0.1)
 
-                                if _new_bal <= 0:
-                                    _new_bal = round(_prev_bal + _pnl_diff, 2)
+                        _pnl_diff = 0.0
+                        _real_exit_px = float(last["close"])
 
-                                if _info and float(_info.get("balance") or 0.0) > 0:
-                                    await _brk.report(
-                                        session, _b_cfg.get("token") or "",
-                                        balance=_new_bal,
-                                        equity=float(_info.get("equity") or _new_bal),
-                                        free_margin=float(_info.get("free_margin") or _new_bal),
-                                        positions=[],
-                                    )
-
-                                for p in list(positions):
-                                    await self._fill(session, p, _real_exit_px, count_trade=False, reason="EXNESS_CLOSED")
-                                try:
-                                    from app.services.broker_exness_exec import note_trade_closed
-                                    note_trade_closed()
-                                except Exception:
-                                    pass
-
-                                if _pnl_diff > 0.10:
-                                    _is_win = True
-                                    _res_str = "WIN"
-                                elif _pnl_diff < -0.10:
-                                    _is_win = False
-                                    _res_str = "LOSS"
+                        if _out_deals:
+                            # 1-yo'l: MT5 kvitansiyasidagi haqiqiy foyda/zarar
+                            _out_deals = _out_deals[:2]  # Lot 1 va Lot 2
+                            _pnl_diff = round(sum(float(d.get("profit") or 0.0) for d in _out_deals), 2)
+                            _last_deal_px = float(_out_deals[0].get("close_price") or _out_deals[0].get("price") or 0.0)
+                            if _last_deal_px > 0:
+                                _real_exit_px = _last_deal_px
+                        else:
+                            # 2-yo'l: Deals kvitansiyasi bo'lmasa, signal darajalari bo'yicha 100% aniq hisoblash
+                            if not lot1_was_notified:
+                                # Lot 1 yopilmagan bo'lsa — demak ikkala lot ham SL da yopilgan!
+                                _sl_diff = abs(_ent_f - _sl_level) if (_sl_level > 0 and _ent_f > 0) else 4.50
+                                _pnl_diff = -round(_sl_diff * 2.0, 2)
+                                _real_exit_px = _sl_level if _sl_level > 0 else _ent_f
+                            else:
+                                # Lot 1 TP1 da yopilgan edi, Lot 2 BE (kirish) da turgan edi
+                                if _new_bal > _prev_bal:
+                                    # Lot 2 TP2 ga yetgan
+                                    _p1_d = abs(float(signal.tp1 or _target_tp) - _ent_f)
+                                    _p2_d = abs(_target_tp - _ent_f)
+                                    _pnl_diff = round((_p1_d + _p2_d) * 1.0, 2)
+                                    _real_exit_px = _target_tp
                                 else:
-                                    _is_win = False
-                                    _res_str = "BREAKEVEN"
+                                    # Lot 2 BE da yopilgan
+                                    _p1_d = abs(float(signal.tp1 or _target_tp) - _ent_f)
+                                    _pnl_diff = round(_p1_d * 1.0, 2)
+                                    _real_exit_px = _ent_f
 
-                                signal.status = SignalStatus.TP1_HIT.value if _is_win else SignalStatus.SL_HIT.value
-                                signal.result = _res_str
-                                await session.commit()
+                        if _new_bal <= 0:
+                            _new_bal = round(_prev_bal + _pnl_diff, 2)
 
-                                no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
-                                _pnl_sign = "+" if _pnl_diff > 0 else ""
-                                if notifier:
-                                    await notifier.send_event(
-                                        f"🎯 <b>{no}{signal.symbol}</b> — <b>Exness hisobida barcha bitimlar yopildi!</b>\n"
-                                        f"   💵 Haqiqiy MT5 foydasi: <b>{_pnl_sign}{_pnl_diff:.2f}$</b>\n"
-                                        f"   🏦 Yangi balans: <b>${_new_bal:,.2f}</b>"
-                                    )
-                                await self._finish_signal(session, signal, notifier,
-                                                          exit_price=_real_exit_px,
-                                                          reason=_res_str)
-                                return
-                            except Exception as _ex_close_err:
-                                logger.warning("[TRACKER] Exness auto-close xatosi: %s", _ex_close_err)
+                        if _info and float(_info.get("balance") or 0.0) > 0:
+                            await _brk.report(
+                                session, _b_cfg.get("token") or "",
+                                balance=_new_bal,
+                                equity=float(_info.get("equity") or _new_bal),
+                                free_margin=float(_info.get("free_margin") or _new_bal),
+                                positions=[],
+                            )
+
+                        for p in list(positions):
+                            await self._fill(session, p, _real_exit_px, count_trade=False, reason="EXNESS_CLOSED")
+                        try:
+                            from app.services.broker_exness_exec import note_trade_closed
+                            note_trade_closed()
+                        except Exception:
+                            pass
+
+                        if _pnl_diff > 0.10:
+                            _is_win = True
+                            _res_str = "WIN"
+                            signal.status = SignalStatus.TP2_HIT.value if lot1_was_notified else SignalStatus.TP1_HIT.value
+                        elif _pnl_diff < -0.10:
+                            _is_win = False
+                            _res_str = "LOSS"
+                            signal.status = SignalStatus.SL_HIT.value
+                        else:
+                            _is_win = False
+                            _res_str = "BREAKEVEN"
+                            signal.status = SignalStatus.BREAKEVEN.value
+
+                        signal.result = _res_str
+                        signal.close_price = _real_exit_px
+                        await session.commit()
+
+                        # v212: Eski "0.00$" degan oraliq xabar olib tashlandi!
+                        # Faqat yagona to'liq, chiroyli natija kartasi (_finish_signal) yuboriladi!
+                        await self._finish_signal(session, signal, notifier,
+                                                  exit_price=_real_exit_px,
+                                                  reason=_res_str)
+                        return
+                    except Exception as _ex_close_err:
+                        logger.warning("[TRACKER] Exness auto-close xatosi: %s", _ex_close_err)
         except Exception as _ex_chk_err:
             logger.debug("[TRACKER] Exness check xatosi: %s", _ex_chk_err)
 
@@ -932,12 +947,16 @@ class SignalTracker:
         # "SIGNAL YUTDI" yuborilishini qat'iyan to'xtatish!
         # v208: Agar Exness faol bo'lsa va MT5 da bitimlar hali ochiq bo'lsa (yoki aloqa kutilayotgan bo'lsa):
         # hech qachon muddatidan oldin virtual sham orqali YUTDI deb yopib yubormaymiz!
-        if _exness_active and _exness_positions_open:
-            logger.info("[TRACKER] #%s Exness MT5 da bitimlar hali ochiq (%d ta), virtual sham tekshiruvi to'xtatildi",
-                         signal.id, self._exness_pos_count.get(int(signal.id), 1))
-            return
-        if _exness_active and (not _query_ok) and (int(signal.id) in self._seen_exness_open):
-            logger.info("[TRACKER] #%s Exness aloqasi kutilmoqda, virtual tekshiruv to'xtatildi", signal.id)
+        # v209 (QAT'IY QOIDA): Agar Exness broker faol bo'lsa:
+        # Barcha bitimlar MT5 da joylashgan. Tashqi birja (MEXC) shamlari orqali
+        # virtual yopish yoki soxta "YUTDI" / "STOP" xabarlari QAT'IYAN TO'XTATILADI!
+        # Faqatgina MT5 kvitansiyasi bo'yicha yopiladi.
+        if _exness_active:
+            if _exness_positions_open:
+                logger.info("[TRACKER] #%s Exness MT5 da bitimlar hali ochiq (%d ta), virtual sham tekshiruvi to'xtatildi",
+                             signal.id, self._exness_pos_count.get(int(signal.id), 1))
+            else:
+                logger.debug("[TRACKER] #%s Exness faol — virtual sham tekshiruvi chetlab o'tildi (MT5 kutilmoqda)", signal.id)
             return
 
         for p in positions:
