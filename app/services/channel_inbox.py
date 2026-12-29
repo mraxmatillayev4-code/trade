@@ -2088,7 +2088,9 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         await _ensure_schema(session)
     except Exception as _se:  # noqa: BLE001
         logger.warning('[CH-SCHEMA] %s', _se)
-    symbol = parsed.symbol
+    symbol = parsed.symbol or 'XAUUSDT'
+    if not symbol or symbol in ('DEFAULT', 'NONE'):
+        symbol = 'XAUUSDT'
     timeframe = "1m"
     if getattr(parsed, "tf_explicit", False) and parsed.timeframe in (
         "1m", "5m", "15m", "1h", "4h", "30m", "1d",

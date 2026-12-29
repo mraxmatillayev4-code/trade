@@ -232,6 +232,9 @@ async def on_admin_signal(message: Message) -> None:
             "ad": (
                 "Bu xabar SIGNAL emas — reklama/sotuv e'loni deb baholandi "
                 "(reklama filtridan o'tmadi)."),
+            "bad_levels": (
+                "Signal darajalari (Kirish yoki Stop Loss) noto'g'ri: "
+                "BUY da SL kirishdan pastda, SELL da esa SL kirishdan balandda bo'lishi shart!"),
             "not_signal": (
                 "Bu xabarda kirish/SL/TP topilmadi — signal emas deb "
                 "baholandi. Agar signal bo'lsa, formatini tekshiring."),

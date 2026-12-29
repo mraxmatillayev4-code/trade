@@ -230,10 +230,10 @@ def fixed_line(per_lot: float, entry: float, sl: float,
 
 
 # ------------------------------------------------------------- v95: pip
-def pip_size(symbol: str) -> float:
+def pip_size(symbol: str | None) -> float:
     """1 pip narxi: oltin 0.1$, JPY 0.01, qolganlar 0.0001."""
-    sym = (symbol or "").upper()
-    if "XAU" in sym or "GOLD" in sym:
+    sym = (symbol or "").upper().strip()
+    if not sym or "XAU" in sym or "GOLD" in sym:
         return 0.1
     if "JPY" in sym:
         return 0.01
@@ -252,8 +252,12 @@ def sanitize_channel_levels(direction: str, entry: float | None,
     """
     d = (direction or "").upper()
     buy = d == "BUY"
+    if not symbol:
+        symbol = "XAUUSD"
     pip = pip_size(symbol)
     e = float(entry or 0)
+    if e > 500:
+        pip = 0.1
     if e <= 0:
         return {"ok": False, "why": "kirish narxi yo'q"}
     sl_ok = None
@@ -441,8 +445,12 @@ def channel_signal_levels(direction: str, entry: float | None,
     """
     d = (direction or "").upper()
     buy = d == "BUY"
+    if not symbol:
+        symbol = "XAUUSD"
     pip = pip_size(symbol)
     e = float(entry or 0)
+    if e > 500:
+        pip = 0.1
     if e <= 0:
         return {"ok": False, "why": "kirish narxi yo'q"}
 
