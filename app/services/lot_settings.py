@@ -185,26 +185,29 @@ async def get_parts_config(session, uid: int | None = None) -> dict:
         db_map = {r.key: r.value for r in rows}
 
         def pick(base_k, clean_fn, default_val):
-            k_spec = key_for(base_k, uid)
-            k_glob = key_for(base_k, None)
-            k_adm = key_for(base_k, admin_uid)
+            # 1. Agar uid berilgan bo'lsa, uning shaxsiy kalitini tekshirish
+            if uid is not None:
+                k_spec = key_for(base_k, uid)
+                val_spec = db_map.get(k_spec)
+                if val_spec is not None and str(val_spec).strip() != "":
+                    res = clean_fn(val_spec)
+                    _CACHE[k_spec] = res
+                    return res
 
-            val = db_map.get(k_spec)
-            if val is None or str(val).strip() == "":
-                val = db_map.get(k_glob)
-            if val is None or str(val).strip() == "":
-                val = db_map.get(k_adm)
-            if val is None or str(val).strip() == "":
-                for dk, dv in db_map.items():
-                    if (dk == base_k or dk.startswith(base_k + ":")) and dv is not None and str(dv).strip() != "":
-                        val = dv
-                        break
+            # 2. Foydalanuvchi/admin saqlagan shaxsiy kalitlarni qidirish (part1_pips:...)
+            for dk, dv in db_map.items():
+                if dk.startswith(base_k + ":") and dv is not None and str(dv).strip() != "":
+                    res = clean_fn(dv)
+                    _CACHE[base_k] = res
+                    return res
+
+            # 3. Global kalitni tekshirish
+            val = db_map.get(base_k)
             if val is not None and str(val).strip() != "":
                 res = clean_fn(val)
-                _CACHE[k_spec] = res
-                _CACHE[k_glob] = res
-                _CACHE[k_adm] = res
+                _CACHE[base_k] = res
                 return res
+
             return default_val
 
         fallback_lot = clean(db_map.get(key_for(K_BASE, uid)) or db_map.get(key_for(K_BASE, None)) or db_map.get(key_for(K_BASE, admin_uid)) or default_lot())
@@ -273,16 +276,13 @@ async def set_part_param(session, uid: int | None, param_name: str, val: any) ->
             row_g.value = str_val
         _CACHE[k_glob] = clean_val
 
-        # 3. Super admin kaliti
-        admin_k = key_for(base_k, 7983784061)
-        if admin_k not in (k, k_glob):
-            row_a = await session.scalar(select(AppSetting).where(AppSetting.key == admin_k))
-            if row_a is None:
-                row_a = AppSetting(key=admin_k, value=str_val)
-                session.add(row_a)
-            else:
-                row_a.value = str_val
-            _CACHE[admin_k] = clean_val
+        # 3. Barcha part kalitlarini bir xil qiymatga sinxronlashtirish (nomutanosiblikni yo'qotish)
+        all_rows = (await session.execute(
+            select(AppSetting).where(AppSetting.key.like(f"{base_k}%"))
+        )).scalars().all()
+        for ar in all_rows:
+            ar.value = str_val
+            _CACHE[ar.key] = clean_val
 
         await session.commit()
         logger.info("[LOT] %s = %s saqlandi (va global kesh yangilandi)", k, clean_val)

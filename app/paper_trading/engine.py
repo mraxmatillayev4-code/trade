@@ -139,7 +139,7 @@ class PaperEngine:
                 _cfg_parts = await _LS.get_parts_config(session, uid)
                 _p1_c = int(_cfg_parts.get("p1_count", 2))
                 _p1_l = float(_cfg_parts.get("p1_lot", 0.01))
-                _p1_pips = float(_cfg_parts.get("p1_pips", 50.0))
+                _p1_pips = float(_cfg_parts.get("p1_pips", 30.0) or 30.0)
                 _p2_c = int(_cfg_parts.get("p2_count", 2))
                 _p2_l = float(_cfg_parts.get("p2_lot", 0.01))
 
@@ -270,8 +270,8 @@ class PaperEngine:
         from app.services import lot_settings as _LS
 
         _cfg_parts = await _LS.get_parts_config(session, owner)
-        _p1_pips = float(_cfg_parts.get("p1_pips", 40.0) or 40.0)
-        _p2_pips = float(_cfg_parts.get("p2_pips", 80.0) or 80.0)
+        _p1_pips = float(_cfg_parts.get("p1_pips", 30.0) or 30.0)
+        _p2_pips = float(_cfg_parts.get("p2_pips", 50.0) or 50.0)
         _pip_sz = _pip_size_fn(signal.symbol)
         _is_buy = str(signal.direction or "").upper() == "BUY"
         _ent_val = float(signal.entry or 0.0)

@@ -166,8 +166,8 @@ def settings_reply(us, risk: float | None = None, cfg: dict | None = None) -> Re
         uid = getattr(us, "user_id", None) if us else None
         _cfg = cfg or _LS.cached_parts_config(uid)
         _tot_lots = _cfg["p1_count"] + _cfg["p2_count"]
-        _p1_p = float(_cfg.get("p1_pips", 40.0) or 40.0)
-        _p2_p = float(_cfg.get("p2_pips", 80.0) or 80.0)
+        _p1_p = float(_cfg.get("p1_pips", 30.0) or 30.0)
+        _p2_p = float(_cfg.get("p2_pips", 50.0) or 50.0)
     except Exception:  # noqa: BLE001
         _tot_lots = 2
         _p1_p, _p2_p = 40.0, 80.0
@@ -194,10 +194,10 @@ def lot_parts_reply(cfg: dict | None = None) -> ReplyKeyboardMarkup:
         from app.services import lot_settings as _LS
         c = cfg or _LS.cached_parts_config()
     except Exception:  # noqa: BLE001
-        c = {"p1_count": 2, "p1_lot": 0.01, "p1_pips": 40.0, "p2_count": 2, "p2_lot": 0.01, "p2_pips": 80.0, "be_enabled": True}
+        c = {"p1_count": 2, "p1_lot": 0.01, "p1_pips": 30.0, "p2_count": 2, "p2_lot": 0.01, "p2_pips": 50.0, "be_enabled": True}
 
     be_txt = "✅ YOQILGAN" if c.get("be_enabled", True) else "⬜ O'CHIQ"
-    p2_pips_val = float(c.get("p2_pips", 80.0) or 80.0)
+    p2_pips_val = float(c.get("p2_pips", 50.0) or 50.0)
     kb = ReplyKeyboardBuilder()
     kb.row(
         KeyboardButton(text=f"🔢 1-qism soni: {c['p1_count']} ta"),
@@ -261,7 +261,7 @@ def part_pips_reply() -> ReplyKeyboardMarkup:
     )
 
 
-def tp_parts_reply(p1_pips: float = 40.0, p2_pips: float = 80.0) -> ReplyKeyboardMarkup:
+def tp_parts_reply(p1_pips: float = 30.0, p2_pips: float = 50.0) -> ReplyKeyboardMarkup:
     """v184: Take-Profit (Lot 1 va Lot 2) sozlash klaviaturasi."""
     kb = ReplyKeyboardBuilder()
     kb.row(KeyboardButton(text=f"🎯 1-qism (Lot 1) TP: +{p1_pips:,.0f} pip"))

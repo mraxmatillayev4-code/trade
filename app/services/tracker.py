@@ -840,7 +840,8 @@ class SignalTracker:
                             except Exception:
                                 _out_deals = []
 
-                        _target_tp = float(getattr(signal, "tp1", 0.0) or getattr(signal, "tp", 0.0) or 0.0)
+                        # v208: 2-lotli savdoda oxirgi maqsad TP2 hisoblanadi (TP1 ga tegishi bilan bitim tugamaydi!)
+                        _target_tp = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or getattr(signal, "tp1", 0.0) or 0.0)
                         _sl_level = float(getattr(signal, "sl", 0.0) or 0.0)
                         _near_sl = (low <= _sl_level if buy else high >= _sl_level) if _sl_level > 0 else False
                         _near_tp = (high >= _target_tp if buy else low <= _target_tp) if _target_tp > 0 else False
@@ -929,9 +930,14 @@ class SignalTracker:
         # v207 (USER TALABI): Agar Exness faol bo'lib, MT5 da pozitsiyalar hali ochiq turgan bo'lsa:
         # Tashqi birja (MEXC) shamlari bo'yicha virtual TP/BE/SL urilishini va muddatidan oldin
         # "SIGNAL YUTDI" yuborilishini qat'iyan to'xtatish!
+        # v208: Agar Exness faol bo'lsa va MT5 da bitimlar hali ochiq bo'lsa (yoki aloqa kutilayotgan bo'lsa):
+        # hech qachon muddatidan oldin virtual sham orqali YUTDI deb yopib yubormaymiz!
         if _exness_active and _exness_positions_open:
-            logger.debug("[TRACKER] #%s Exness MT5 da bitimlar hali ochiq (%d ta), virtual sham tekshiruvi to'xtatildi",
+            logger.info("[TRACKER] #%s Exness MT5 da bitimlar hali ochiq (%d ta), virtual sham tekshiruvi to'xtatildi",
                          signal.id, self._exness_pos_count.get(int(signal.id), 1))
+            return
+        if _exness_active and (not _query_ok) and (int(signal.id) in self._seen_exness_open):
+            logger.info("[TRACKER] #%s Exness aloqasi kutilmoqda, virtual tekshiruv to'xtatildi", signal.id)
             return
 
         for p in positions:
@@ -1212,69 +1218,72 @@ class SignalTracker:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[BRK] MODIFY yuborish: %s", exc)
 
-        # 3) v129 (USER QOIDASI): IKKALA LOT HAM KANAL AYTGAN TP DA BIRDAN YOPILSIN!
-        # Lot 1 va Lot 2 ajratilmaydi — bitta kanal TP da ikkala lot ham 100% birdan yopiladi!
-        _target_tp = float(getattr(signal, "tp1", 0.0) or getattr(signal, "tp", 0.0) or 0.0)
-        if not _target_tp:
-            try:
-                from app.notifications.telegram import tps_of
-                _tlist = tps_of(signal)
-                if _tlist:
-                    _target_tp = float(_tlist[0])
-            except Exception:  # noqa: BLE001
-                pass
+        # 3) v208 (USER QOIDASI): 2-LOTLI SAVDO MANTIQI (Lot 1 TP1 da, Lot 2 TP2 da)
+        # Lot 1 yopilishi bilan Lot 2 Breakeven'ga o'tadi va FAQAT TP2 (yoki BE stopi) da yopiladi!
+        # Lot 2 HECH QACHON Lot 1 bilan birga TP1 da yopilib ketmaydi!
 
-        if positions and _target_tp > 0 and hit_above(_target_tp):
-            _px_tp = self._px(last, _target_tp, buy, "tp")
-            for p in list(positions):
+        p1_left = [p for p in positions if int(getattr(p, "stage", 0) or 0) < 10 and str(p.status) == PaperStatus.OPEN.value]
+        p2_left = [p for p in positions if int(getattr(p, "stage", 0) or 0) >= 10 and str(p.status) == PaperStatus.OPEN.value]
+
+        _target_tp1 = float(getattr(signal, "tp1", 0.0) or 0.0)
+        _target_tp2 = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or 0.0)
+
+        # 3.1) Lot 1 TP1 ga yetishi (agar hali yopilmagan bo'lsa):
+        if p1_left and _target_tp1 > 0 and hit_above(_target_tp1):
+            _px_tp1 = self._px(last, _target_tp1, buy, "tp")
+            for p in p1_left:
                 try:
-                    await self._fill(session, p, _px_tp, count_trade=False,
-                                     reason="TP_HIT")
-                except Exception as exc:  # noqa: BLE001
-                    logger.error("[TRACKER] TP fill: %s", exc)
+                    await self._fill(session, p, _px_tp1, count_trade=False, reason="PARTIAL_TP")
+                    p.stage = 1
+                except Exception as _p1_err:
+                    logger.error("[TRACKER] Lot 1 fill xato: %s", _p1_err)
+
+            # Lot 2 ni Breakeven (+10 pip) ga surish:
+            _pip_val_10 = 10.0 * float(_pip_size_be(signal.symbol or "XAUUSD") or 0.1)
+            _ent_f = float(signal.entry or 0.0)
+            _be_sl = round(_ent_f + _pip_val_10, 2 if _ent_f > 500 else 5) if buy else round(_ent_f - _pip_val_10, 2 if _ent_f > 500 else 5)
+            for p in p2_left:
+                if not getattr(p, "sl_moved_to_be", False):
+                    p.sl = _be_sl
+                    p.sl_moved_to_be = True
+                    p.stage = 11
+
             signal.status = SignalStatus.TP1_HIT.value
             await session.commit()
-            no = (f"№{signal.signal_no} "
-                  if getattr(signal, "signal_no", None) else "")
-            _src_tp = str(getattr(signal, "entry_tps_src", "") or "").upper()
-            if _src_tp == "CHANNEL":
-                _tp_desc = "kanal aytgan TP da"
-            else:
-                try:
-                    from app.services import entry_settings as _ES
-                    _cur_r = float(_ES.get_tp_ratio() or 2.5)
-                    _tp_desc = f"bot hisoblagan TP da (1:{_cur_r:.1f})"
-                except Exception:
-                    _tp_desc = "bot hisoblagan TP da"
 
-            _p1_done_db = False
-            try:
-                from sqlalchemy import select
-                from app.database.models.paper import PaperPosition
-                from app.core.enums import PaperStatus
-                _p1_done_db = (await session.execute(
-                    select(PaperPosition.id).where(
-                        PaperPosition.signal_id == signal.id,
-                        PaperPosition.stage.in_((1, 2)),
-                        PaperPosition.status == PaperStatus.CLOSED.value
-                    )
-                )).first() is not None
-            except Exception:
-                pass
-
-            if _p1_done_db:
-                _close_msg = f"🎯 <b>{no}{signal.symbol}</b> — <b>TP tegdi!</b> 2-qism {_tp_desc} yopildi @ {format_price(_target_tp)}."
-                _fin_reason = "1-QISM 50P, 2-QISM TP"
-            else:
-                _close_msg = f"🎯 <b>{no}{signal.symbol}</b> — <b>TP tegdi!</b> Barcha lotlar {_tp_desc} yopildi @ {format_price(_target_tp)}."
-                _fin_reason = "TP"
-
+            no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
             if notifier:
-                await notifier.send_event(_close_msg)
-            logger.info("[TRACKER] #%s %s: %.2f", signal.id, _close_msg, _target_tp)
+                await notifier.send_event(
+                    (f"🎯 <b>{no}{signal.symbol}</b> — <b>Lot 1 TP1 da yopildi!</b>\n"
+                     f"   🛡 Lot 2 Stop Loss'i Breakeven darajasiga surildi ({format_price(_be_sl)}).\n"
+                     f"   Lot 2 ochiq holda TP2 ({format_price(_target_tp2)}) sari davom etmoqda.")
+                )
+            logger.info("[TRACKER] #%s Lot 1 TP1 da yopildi, Lot 2 BE ga surildi, TP2 kutilyapti", signal.id)
+
+        # 3.2) Lot 2 TP2 ga yetishi (oxirgi Take Profit):
+        # Lot 2 FAQATGINA _target_tp2 ga yetgandagina yopiladi!
+        p2_active = [p for p in positions if int(getattr(p, "stage", 0) or 0) >= 10 and str(p.status) == PaperStatus.OPEN.value]
+        if p2_active and _target_tp2 > 0 and hit_above(_target_tp2):
+            _px_tp2 = self._px(last, _target_tp2, buy, "tp")
+            for p in p2_active:
+                try:
+                    await self._fill(session, p, _px_tp2, count_trade=False, reason="TP_HIT")
+                    p.stage = 12
+                except Exception as _p2_err:
+                    logger.error("[TRACKER] Lot 2 fill xato: %s", _p2_err)
+
+            signal.status = SignalStatus.TP2_HIT.value
+            await session.commit()
+
+            no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
+            if notifier:
+                await notifier.send_event(
+                    f"🎯 <b>{no}{signal.symbol}</b> — <b>TP2 tegdi!</b> Lot 2 to'liq foyda bilan yopildi @ {format_price(_target_tp2)}."
+                )
+            logger.info("[TRACKER] #%s Lot 2 TP2 da yopildi: %.2f", signal.id, _target_tp2)
             await self._finish_signal(session, signal, notifier,
-                                      exit_price=_target_tp,
-                                      reason=_fin_reason)
+                                      exit_price=_target_tp2,
+                                      reason="LOT1 TP1, LOT2 TP2")
             return
 
     async def _finish_signal(self, session, signal, notifier, *,

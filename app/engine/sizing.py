@@ -282,8 +282,10 @@ def sanitize_channel_levels(direction: str, entry: float | None,
             if abs(t - e) <= 600.0 * pip:
                 good.append(t)
     good = sorted(good, reverse=not buy)[:3]
-    tp1_def = 40.0 * pip
-    tp2_def = 50.0 * pip
+    from app.services import lot_settings as _LS_SZ
+    _p_cfg_sz = _LS_SZ.cached_parts_config()
+    tp1_def = float(_p_cfg_sz.get("p1_pips", 30.0) or 30.0) * pip
+    tp2_def = float(_p_cfg_sz.get("p2_pips", 50.0) or 50.0) * pip
     if good:
         tp1 = good[0]
         tp2 = good[1] if len(good) > 1 else ((e + tp2_def) if buy else (e - tp2_def))

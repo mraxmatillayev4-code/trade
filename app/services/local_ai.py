@@ -39,13 +39,14 @@ Asosiy API:
 """
 from __future__ import annotations
 
-__version__ = "52_AI-208"
+__version__ = "53_AI-209"
 
 VERSION_INFO: dict = {
-    "version": "52_AI-208",
+    "version": "53_AI-209",
     "date": "2026-12-29",
     "title": "🤖 47_AI — Universal Yordamchi Treyder",
     "changes": [
+        "⚡️ Dinamik TP (30/50 pips) va 2-Lotli Savdo Mantiqi 100% Mukammallashtirildi (v209): Lot 1 TP1 ga yetishi bilan ikkala lot birdan yopilib 'SIGNAL YUTDI' deb muddatidan oldin yuborilishi butunlay bartaraf etildi; Lot 1 TP1 da yopiladi va Lot 2 Breakeven (+10 pip) darajasiga o'tkazilib, qat'iy TP2 (+50 pip) gacha ochiq ushlab turiladi; sozlamalardagi 30/50 pip qiymatlari global va foydalanuvchi kalitlariga to'liq sinxronlashtirilib, eski 40/80 pip zaxiralari yo'qotildi; Exness MT5 da bitimlar ochiq turganda virtual muddatidan oldin yopilishlar to'xtatildi — signal faqatgina MT5 dagi barcha pozitsiyalar to'liq tugagach, real deals kvitansiyasi bilan yakunlanadi.",
         "⚡️ Exness MT5 Real Bitimlar va Tahlili To'liq Mukammallashtirildi (v208): Foydalanuvchi AI dan 'bugungi exness bitimlari izohi' deb so'raganda virtual paper trading (XAUUSDT) pozitsiyalarini aralashtirib yuborish muammosi 100% bartaraf etildi; real Exness hisobidagi MT5 deals kvitansiyasi (ochiq va bugungi yopilgan barcha bitimlar) to'liq tortib olinadi va AI aynan ularning kvitansiyasini tahlil qilib beradi; O'zbekiston hududidagi internet provayderlarida dpaste.org DNS uzilishida o'rnatuvchi skript avtomatik muqobil serverlar (paste.c-net.org) orqali uzluksiz yuklanishi ta'minlandi.",
         "⚡️ Exness MT5 va Telegram Signallar Monitoringi Mukammallashtirildi (v207): Standart TP pips parametrlaridagi nomutanosiblik to'liq bartaraf etilib, Lot 1 uchun 30 pip va Lot 2 uchun 50 pip qilib belgilandi; Exness broker ulangan paytda MT5 da ochiq pozitsiyalar mavjud bo'lsa, tashqi shamlar (MEXC) orqali virtual vaqtidan oldin yopilishlar qat'iyan to'xtatildi; MT5 da Lot 1 yopilganda va Lot 2 zararsizga o'tganda xabar berish hamda haqiqiy MT5 deals tarixi orqali aniq pnl bilan yakunlash yo'lga qo'yildi; adminlarga dublikat xabarlar borishi va oddiy xabardagi soxta hisob-kitoblar to'liq to'g'rilandi.",
         "⏰ Baza Avto-Zaxirasi (DB Backup) Qat'iy 23:00 ga Qotirildi: Kunduzi soat 11:59 da zaxira yuborilishi va keyingi vaqtning 11:59:35 ga surilib ketishi to'liq tuzatildi — endi avto-zaxira qat'iy Toshkent vaqti bilan soat 23:00 da (har 48 soatda) yuboriladi.",

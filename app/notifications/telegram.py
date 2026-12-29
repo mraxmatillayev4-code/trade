@@ -711,18 +711,37 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
         lines.append(f"🎯 <b>Lot 1:</b> +{p1_pips:,.0f} pip (TP1)")
         lines.append(f"🎯 <b>Lot 2:</b> +{p2_pips:,.0f} pip (TP2)")
         if real_pnl is not None:
-            lines.append(f"💵 <b>Real Exness foydasi:</b> <b>{real_pnl:+,.2f}$</b>")
+            lines.append("────────────────")
+            lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
+            for idx, d in enumerate(exness_deals[:2], 1):
+                p_val = float(d.get("profit") or 0.0)
+                vol = float(d.get("volume") or d.get("lot") or 0.01)
+                lines.append(f"   • Lot {idx} ({vol} lot): <b>{p_val:+,.2f}$</b>")
+            lines.append(f"💵 <b>Jami sof foyda:</b> <b>{real_pnl:+,.2f}$</b>")
+            if exness_bal and float(exness_bal) > 0:
+                lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
     elif be:
         lines.append("📌 <b>Natija:</b> Zararsiz (Breakeven) stop bilan yopildi")
         lines.append(f"🎯 <b>Lot 1:</b> +{p1_pips:,.0f} pip foyda olindi")
         lines.append("🛡 <b>Lot 2:</b> Kirish narxida himoyalandi (0.00)")
         if real_pnl is not None:
-            lines.append(f"💵 <b>Real Exness natijasi:</b> <b>{real_pnl:+,.2f}$</b>")
+            lines.append("────────────────")
+            lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
+            for idx, d in enumerate(exness_deals[:2], 1):
+                p_val = float(d.get("profit") or 0.0)
+                vol = float(d.get("volume") or d.get("lot") or 0.01)
+                lines.append(f"   • Lot {idx} ({vol} lot): <b>{p_val:+,.2f}$</b>")
+            lines.append(f"💵 <b>Jami sof natija:</b> <b>{real_pnl:+,.2f}$</b>")
+            if exness_bal and float(exness_bal) > 0:
+                lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
     else:
         lines.append("📌 <b>Sabab:</b> STOP LOSS (Kanal stopi)")
         lines.append(f"🛑 <b>Natija:</b> -{_sl_pips:,.0f} pip")
         if real_pnl is not None:
+            lines.append("────────────────")
             lines.append(f"💵 <b>Real Exness zarari:</b> <b>{real_pnl:+,.2f}$</b>")
+            if exness_bal and float(exness_bal) > 0:
+                lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
 
     if is_exness:
         lines.append("⚡️ <i>Real Exness MT5 savdosi bo'yicha hisoblandi.</i>")

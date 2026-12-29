@@ -74,8 +74,8 @@ def _settings_text(us, cfg: dict | None = None) -> str:
     c = cfg or _LS.cached_parts_config(uid)
     tot_lots = c["p1_count"] + c["p2_count"]
     tot_vol = round(c["p1_count"] * c["p1_lot"] + c["p2_count"] * c["p2_lot"], 2)
-    p1_p = float(c.get("p1_pips", 40.0) or 40.0)
-    p2_p = float(c.get("p2_pips", 80.0) or 80.0)
+    p1_p = float(c.get("p1_pips", 30.0) or 30.0)
+    p2_p = float(c.get("p2_pips", 50.0) or 50.0)
     p1_usd = round(c["p1_count"] * c["p1_lot"] * p1_p * 10.0, 2)
     p2_usd = round(c["p2_count"] * c["p2_lot"] * p2_p * 10.0, 2)
     return (
@@ -530,8 +530,8 @@ async def open_tp_ratio_menu(message: Message, state) -> None:
     from app.services import lot_settings as _LS
     async with async_session_factory() as session:
         cfg = await _LS.get_parts_config(session, message.from_user.id)
-    p1_p = float(cfg.get("p1_pips", 40.0) or 40.0)
-    p2_p = float(cfg.get("p2_pips", 80.0) or 80.0)
+    p1_p = float(cfg.get("p1_pips", 30.0) or 30.0)
+    p2_p = float(cfg.get("p2_pips", 50.0) or 50.0)
     await state.set_state(SettingsState.tp_ratio)
     await message.answer(
         "🎯 <b>TAKE-PROFIT SOZLAMALARI (LOT 1 VA LOT 2)</b>\n"
@@ -575,8 +575,8 @@ async def tp_ratio_invalid(message: Message, state) -> None:
     from app.services import lot_settings as _LS
     async with async_session_factory() as session:
         cfg = await _LS.get_parts_config(session, message.from_user.id)
-    p1_p = float(cfg.get("p1_pips", 40.0) or 40.0)
-    p2_p = float(cfg.get("p2_pips", 80.0) or 80.0)
+    p1_p = float(cfg.get("p1_pips", 30.0) or 30.0)
+    p2_p = float(cfg.get("p2_pips", 50.0) or 50.0)
     await message.answer(
         "⚠️ Iltimos, <b>1-qism (Lot 1)</b> yoki <b>2-qism (Lot 2)</b> TP tugmasini tanlang 👇",
         parse_mode="HTML",

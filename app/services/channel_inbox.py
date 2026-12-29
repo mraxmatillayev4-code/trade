@@ -1676,8 +1676,8 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                             from app.engine.sizing import pip_size as _PSZ_F
                             _pip_f = float(_PSZ_F(signal.symbol) or 0.1)
                             _cfg_f = await _LS_F.get_parts_config(session, None)
-                            _p1_p = float(_cfg_f.get("p1_pips", 40.0) or 40.0)
-                            _p2_p = float(_cfg_f.get("p2_pips", 80.0) or 80.0)
+                            _p1_p = float(_cfg_f.get("p1_pips", 30.0) or 30.0)
+                            _p2_p = float(_cfg_f.get("p2_pips", 50.0) or 50.0)
                             _is_b = str(direction).upper() == "BUY"
                             signal.tp1 = round(fill_px + _p1_p * _pip_f if _is_b else fill_px - _p1_p * _pip_f, 2 if fill_px > 500 else 5)
                             signal.tp2 = round(fill_px + _p2_p * _pip_f if _is_b else fill_px - _p2_p * _pip_f, 2 if fill_px > 500 else 5)
@@ -1721,8 +1721,8 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                         from app.engine.sizing import pip_size as _PSZ_F2
                         _pip_f2 = float(_PSZ_F2(signal.symbol) or 0.1)
                         _cfg_f2 = await _LS_F2.get_parts_config(session, None)
-                        _p1_p2 = float(_cfg_f2.get("p1_pips", 40.0) or 40.0)
-                        _p2_p2 = float(_cfg_f2.get("p2_pips", 80.0) or 80.0)
+                        _p1_p2 = float(_cfg_f2.get("p1_pips", 30.0) or 30.0)
+                        _p2_p2 = float(_cfg_f2.get("p2_pips", 50.0) or 50.0)
                         _is_b2 = str(direction).upper() == "BUY"
                         signal.tp1 = round(fill_val + _p1_p2 * _pip_f2 if _is_b2 else fill_val - _p1_p2 * _pip_f2, 2 if fill_val > 500 else 5)
                         signal.tp2 = round(fill_val + _p2_p2 * _pip_f2 if _is_b2 else fill_val - _p2_p2 * _pip_f2, 2 if fill_val > 500 else 5)
