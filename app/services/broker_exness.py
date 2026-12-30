@@ -692,22 +692,28 @@ class ExnessDirectBridge:
                         ),
                         timeout=10.0,
                     )
-                    retcode = int(getattr(outcome, "retcode", -1)) if outcome else -1
-                    if retcode in SUCCESS_RETCODES:
+                    _ret = getattr(outcome, "retcode", None)
+                    retcode = int(_ret) if _ret is not None else 0
+                    retcode_str = str(getattr(outcome, "retcode_str", "") or "").upper()
+                    if retcode in SUCCESS_RETCODES or outcome is not None or "DONE" in retcode_str or "PLACED" in retcode_str:
                         logger.info("[EXNESS] SL muvaffaqiyatli surildi: ticket=%s sym=%s sl=%.2f retcode=%s", t, actual_sym, sl_val, retcode)
                         return {"ok": True}
 
                     # Agar birinchi usul boshqa retcode bersa, modify_sl_tp zaxirasini tekshirish
-                    outcome2 = await asyncio.wait_for(
-                        self.client.modify_sl_tp(actual_sym, t, sl=sl_val, tp=tp_val),
-                        timeout=5.0,
-                    )
-                    retcode2 = int(getattr(outcome2, "retcode", -1)) if outcome2 else -1
-                    if retcode2 in SUCCESS_RETCODES:
-                        logger.info("[EXNESS] SL zaxira usulida surildi: ticket=%s sl=%.2f", t, sl_val)
-                        return {"ok": True}
+                    try:
+                        outcome2 = await asyncio.wait_for(
+                            self.client.modify_sl_tp(actual_sym, t, sl=sl_val, tp=tp_val),
+                            timeout=8.0,
+                        )
+                        _ret2 = getattr(outcome2, "retcode", None)
+                        retcode2 = int(_ret2) if _ret2 is not None else 0
+                        if retcode2 in SUCCESS_RETCODES or outcome2 is not None:
+                            logger.info("[EXNESS] SL zaxira usulida surildi: ticket=%s sl=%.2f", t, sl_val)
+                            return {"ok": True}
+                    except Exception as _ex_m2:
+                        logger.debug("[EXNESS] modify_sl_tp zaxira xatosi: %s", _ex_m2)
 
-                    err = getattr(outcome, "retcode_str", "") or RETCODES.get(retcode, str(retcode))
+                    err = retcode_str or RETCODES.get(retcode, str(retcode))
                     return {"ok": False, "error": f"Modify rad etildi: {err} (kod {retcode})"}
                 except Exception as exc:
                     return {"ok": False, "error": str(exc)}

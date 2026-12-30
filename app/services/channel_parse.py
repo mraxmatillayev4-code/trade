@@ -512,6 +512,13 @@ def snap_price(n: float | None, ref: float | None) -> float | None:
     if not ref or ref <= 0 or n <= 0:
         return n
     ref = float(ref)
+
+    # v220 (HIMOYA): Agar ref 3000 dan katta bo'lib (hozirgi Oltin ~3560$),
+    # n esa 1800..2500 oralig'ida bo'lsa (Gemini AI eski 2023-2024 yillardagi 2067 narxlarini to'qiganda):
+    # n ning oxirgi 2 xonasini olib (2067.25 -> 67.25), joriy shkalaga to'g'rilaymiz!
+    if ref >= 3000.0 and 1800.0 <= n <= 2500.0:
+        n = n % 100.0
+
     if abs(n - ref) / ref <= 0.12:
         return n
     if 0.4 * ref <= n <= 1.6 * ref:

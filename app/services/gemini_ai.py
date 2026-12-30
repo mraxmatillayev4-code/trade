@@ -317,7 +317,7 @@ _EXTRACT_SYS = (
     "Hech qanday qo'shimcha matn yoki markdown yozma, faqat toza JSON qaytar!")
 
 
-async def extract_signal(text: str) -> dict | None:
+async def extract_signal(text: str, ref_price: float | None = None) -> dict | None:
     """v159 AI-First: Post kelganda birinchi bo'lib Gemini ko'radi va signalni ajratadi."""
     now = time.time()
     if now - _cap["t"] > 3600:
@@ -328,8 +328,27 @@ async def extract_signal(text: str) -> dict | None:
     if not looks_candidate(text):
         return None
     _cap["n"] += 1
+
+    # v220: Hozirgi Oltin narxi kontekstini kiritish (2023-2024 yillardagi 2067 narxlarini to'qishni to'xtatish)
+    if ref_price is None or ref_price <= 0:
+        try:
+            from app.services.channel_inbox import _last_px
+            ref_price = _last_px("XAUUSDT")
+        except Exception:
+            ref_price = 0.0
+
+    sys_prompt = _EXTRACT_SYS
+    if ref_price and ref_price > 1000:
+        base_h = int(round(ref_price / 100.0)) * 100
+        sys_prompt += (
+            f"\n\nDIQQAT: Hozirgi jonli Oltin (XAUUSD) narxi: ~${ref_price:.1f}. "
+            f"Agar postda 2 xonali qisqa narxlar (masalan '66-68.5', 'SL 71', 'TP 57') bo'lsa, "
+            f"ularni AYNAN SHU ~${base_h} shkalasida to'liq 4 xonali narx (masalan {base_h + 67.25:.2f}, SL {base_h + 71.0:.1f}) deb qaytar! "
+            f"Hech qachon 2000 larni to'qima!"
+        )
+
     for _try in range(2):
-        raw = await _call((text or "")[:1500], system=_EXTRACT_SYS,
+        raw = await _call((text or "")[:1500], system=sys_prompt,
                           json_mode=True, temperature=0.0)
         got = _parse_extract(raw or "")
         if got:
