@@ -626,7 +626,8 @@ class ExnessDirectBridge:
         return {"ok": True, "closed": closed_cnt, "price": last_px}
 
     async def modify_sl(self, symbol: str, comment: str,
-                        lot: float = 0.0, sl: float = 0.0) -> dict:
+                        lot: float = 0.0, sl: float = 0.0,
+                        ticket: int = 0) -> dict:
         """Ochiq pozitsiyaning Stop-Loss darajasini o'zgartirish (masalan Lot2 ni Breakeven ga o'tkazish)."""
         if not await self.ensure_connected():
             return {"ok": False, "error": "Aloqa yo'q"}
@@ -638,22 +639,26 @@ class ExnessDirectBridge:
         target_comm = (comment or "").strip()
 
         for p in poss:
-            p_sym = str(p.get("symbol") or "").upper()
-            if target_sym and not (target_sym in p_sym or p_sym in target_sym):
-                continue
-            p_comm = str(p.get("comment") or "")
-            # v138: Izohni moslashuvchan tekshirish (SINO Lot2, SINO Lot2 BE, SINO...)
-            _matched = False
-            if not target_comm:
+            t_curr = int(p.get("ticket") or 0)
+            if ticket and t_curr == ticket:
                 _matched = True
-            elif target_comm in p_comm or p_comm in target_comm:
-                _matched = True
-            elif p_comm.startswith(target_comm) or target_comm.startswith(p_comm):
-                _matched = True
-            elif ("Lot2" in target_comm and "Lot2" in p_comm) or ("Lot1" in target_comm and "Lot1" in p_comm):
-                _matched = True
-            elif "SINO" in p_comm and len(poss) == 1:
-                _matched = True
+            else:
+                p_sym = str(p.get("symbol") or "").upper()
+                if target_sym and not (target_sym in p_sym or p_sym in target_sym):
+                    continue
+                p_comm = str(p.get("comment") or "")
+                # v138: Izohni moslashuvchan tekshirish (SINO Lot2, SINO Lot2 BE, SINO...)
+                _matched = False
+                if not target_comm:
+                    _matched = True
+                elif target_comm in p_comm or p_comm in target_comm:
+                    _matched = True
+                elif p_comm.startswith(target_comm) or target_comm.startswith(p_comm):
+                    _matched = True
+                elif ("Lot2" in target_comm and "Lot2" in p_comm) or ("Lot1" in target_comm and "Lot1" in p_comm):
+                    _matched = True
+                elif "SINO" in p_comm and len(poss) == 1:
+                    _matched = True
 
             if _matched:
                 t = int(p["ticket"])
