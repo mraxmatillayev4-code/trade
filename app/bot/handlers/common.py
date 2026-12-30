@@ -2876,17 +2876,3 @@ async def cmd_aitest(message: Message) -> None:
         await wait.edit_text(rep[:4000])
     except Exception:  # noqa: BLE001
         await message.answer(rep[:4000])
-
-
-@router.message(F.text)
-async def admin_direct_chat_fallback(message: Message, state: FSMContext) -> None:
-    """v220: Admin botga to'g'ridan-to'g'ri istalgan savol yoki matn yozsa — 47_AI tabiiy javob beradi."""
-    from app.core.access import is_admin
-    from app.bot.keyboards import is_menu_text
-    uid = int(getattr(message.from_user, "id", 0) or 0)
-    if not is_admin(uid):
-        return
-    text = (message.text or "").strip()
-    if not text or is_menu_text(text) or text.startswith("/"):
-        return
-    await _ai_suhbat(message, text)
