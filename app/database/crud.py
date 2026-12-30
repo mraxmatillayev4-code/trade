@@ -76,7 +76,11 @@ async def get_active_signals(session: AsyncSession, symbol: str | None = None,
                              timeframe: str | None = None) -> list[Signal]:
     stmt = select(Signal).where(Signal.is_active.is_(True)).order_by(Signal.created_at.desc())
     if symbol:
-        stmt = stmt.where(Signal.symbol == symbol)
+        is_gold = any(g in str(symbol).upper() for g in ("XAU", "GOLD"))
+        if is_gold:
+            stmt = stmt.where(Signal.symbol.in_(["XAUUSD", "XAUUSDm", "XAUUSDT", "GOLD"]))
+        else:
+            stmt = stmt.where(Signal.symbol == symbol)
     if timeframe:
         stmt = stmt.where(Signal.timeframe == timeframe)
     result = await session.execute(stmt)

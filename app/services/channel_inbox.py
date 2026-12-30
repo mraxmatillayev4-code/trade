@@ -576,14 +576,27 @@ async def flatten(session, *, symbol: str | None, price: float,
     # v134: Faqat admin qo'lda yopganda (kanal ko'rsatilmaganda) qolganlarni tozalash
     if not channel:
         try:
+            is_gold = any(g in str(sm).upper() for g in ("XAU", "GOLD"))
+            sym_filter = Signal.symbol.in_(["XAUUSD", "XAUUSDm", "XAUUSDT", "GOLD"]) if is_gold else (Signal.symbol == sm)
             await session.execute(
                 update(Signal)
-                .where(Signal.symbol == sm, Signal.is_active.is_(True))
+                .where(sym_filter, Signal.is_active.is_(True))
                 .values(
                     is_active=False,
                     status=(SignalStatus.SL_HIT.value if loss
                             else SignalStatus.CANCELLED.value),
                     result=("LOSS" if loss else "CANCELLED"),
+                    closed_at=datetime.now(timezone.utc),
+                )
+            )
+            from app.core.enums import PaperStatus
+            from app.database.models.paper import PaperPosition
+            paper_sym_filter = PaperPosition.symbol.in_(["XAUUSD", "XAUUSDm", "XAUUSDT", "GOLD"]) if is_gold else (PaperPosition.symbol == sm)
+            await session.execute(
+                update(PaperPosition)
+                .where(paper_sym_filter, PaperPosition.status == PaperStatus.OPEN.value)
+                .values(
+                    status=PaperStatus.CLOSED.value,
                     closed_at=datetime.now(timezone.utc),
                 )
             )
@@ -594,9 +607,6 @@ async def flatten(session, *, symbol: str | None, price: float,
                 await session.rollback()
             except Exception:  # noqa: BLE001
                 pass
-            await session.rollback()
-        except Exception:  # noqa: BLE001
-            pass
     if _paper is not None:
         try:
             for pos in await _paper.open_positions(session, symbol=sm):
@@ -1438,9 +1448,26 @@ async def _active_signals_count(session, direction: str | None = None) -> int:
     """
     from sqlalchemy import func, select
 
+async def _active_signals_count(session, direction: str | None = None,
+                                symbol: str | None = None) -> int:
     from app.core.enums import PaperStatus
     from app.database.models.paper import PaperPosition
     from app.database.models.signal import Signal
+
+    # v222: Exness MT5 jonli brokeri ulangan bo'lsa va MT5 da 0 ta ochiq pozitsiya bo'lsa:
+    # MT5 — yagona haqiqat manbai (Ground Truth)! Baza "arvoh" qoldiq bo'lsa yangi signal bloklanmaydi!
+    try:
+        from app.services.broker_exness import get_exness_bridge
+        br = await get_exness_bridge(session)
+        if br and await br.ensure_connected():
+            pos_list = await br.positions()
+            if pos_list is not None and len(pos_list) == 0:
+                return 0
+    except Exception as _b_err:
+        logger.debug("[CH] broker MT5 tekshiruvi: %s", _b_err)
+
+    is_gold = symbol and any(g in str(symbol).upper() for g in ("XAU", "GOLD"))
+    symbols_gold = ["XAUUSD", "XAUUSDm", "XAUUSDT", "GOLD"]
 
     n = 0
     try:
@@ -1450,6 +1477,11 @@ async def _active_signals_count(session, direction: str | None = None) -> int:
         )
         if direction:
             q = q.where(PaperPosition.direction == direction)
+        if symbol:
+            if is_gold:
+                q = q.where(PaperPosition.symbol.in_(symbols_gold))
+            else:
+                q = q.where(PaperPosition.symbol == symbol)
         r = await session.execute(q)
         n = int(r.scalar() or 0)
     except Exception as exc:  # noqa: BLE001
@@ -1461,6 +1493,11 @@ async def _active_signals_count(session, direction: str | None = None) -> int:
         )
         if direction:
             q2 = q2.where(Signal.direction == direction)
+        if symbol:
+            if is_gold:
+                q2 = q2.where(Signal.symbol.in_(symbols_gold))
+            else:
+                q2 = q2.where(Signal.symbol == symbol)
         r2 = await session.execute(q2)
         n = max(n, int(r2.scalar() or 0))
     except Exception as exc:  # noqa: BLE001
@@ -1468,7 +1505,8 @@ async def _active_signals_count(session, direction: str | None = None) -> int:
     return n
 
 
-async def _opposite_blocked(session, direction: str | None) -> tuple[bool, int, str]:
+async def _opposite_blocked(session, direction: str | None,
+                            symbol: str | None = None) -> tuple[bool, int, str]:
     """v67: qarama-qarshi yo'nalishda ochiq (faol) signal bormi.
 
     Real savdoda bir vaqtda 2 SELL + 1 BUY o'ynalmaydi: bir yo'nalish ochiq
@@ -1478,7 +1516,7 @@ async def _opposite_blocked(session, direction: str | None) -> tuple[bool, int, 
         return False, 0, ""
     other = "SELL" if direction == "BUY" else "BUY"
     try:
-        n_other = await _active_signals_count(session, other)
+        n_other = await _active_signals_count(session, other, symbol=symbol)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[CH] qarama-qarshi yo'nalish sanovi: %s", exc)
         return False, 0, other
@@ -2320,7 +2358,7 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         logger.warning("[CH] wait bekor qilishda xato: %s", _w_err)
 
     try:
-        _opp, n_other, other_dir = await _opposite_blocked(session, direction.value)
+        _opp, n_other, other_dir = await _opposite_blocked(session, direction.value, symbol=symbol)
         if _opp:
             logger.warning(
                 "[CH] QARAMA-QARSHI %s ochiq (%d ta) — yangi %s signal olinmadi: %s (%s)",

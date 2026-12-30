@@ -62,7 +62,11 @@ class PaperEngine:
         if user_id is not None:
             stmt = stmt.where(PaperPosition.user_id == user_id)
         if symbol:
-            stmt = stmt.where(PaperPosition.symbol == symbol)
+            is_gold = any(g in str(symbol).upper() for g in ("XAU", "GOLD"))
+            if is_gold:
+                stmt = stmt.where(PaperPosition.symbol.in_(["XAUUSD", "XAUUSDm", "XAUUSDT", "GOLD"]))
+            else:
+                stmt = stmt.where(PaperPosition.symbol == symbol)
         if signal_id is not None:
             stmt = stmt.where(PaperPosition.signal_id == signal_id)
         result = await session.execute(stmt)
