@@ -832,17 +832,25 @@ class SignalTracker:
                         self._exness_seen_tickets.setdefault(int(signal.id), set()).update(_curr_tickets)
 
                     prev_count = self._exness_pos_count.get(int(signal.id), len(_sig_poss))
+                    if not hasattr(self, "_exness_max_pos"):
+                        self._exness_max_pos = {}
+                    _curr_len = len(_sig_poss)
+                    if _curr_len > self._exness_max_pos.get(int(signal.id), 0):
+                        self._exness_max_pos[int(signal.id)] = _curr_len
+
+                    prev_count = self._exness_pos_count.get(int(signal.id), len(_sig_poss))
                     self._exness_pos_count[int(signal.id)] = len(_sig_poss)
 
                     _target_tp1 = float(getattr(signal, "tp1", 0.0) or 0.0)
                     _target_tp2 = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or 0.0)
                     _buy = str(signal.direction).upper() == "BUY"
 
-                    # v220: Lot 1 yopilganini aniqlash (MT5 da 1 pozitsiya qolishi YOKI narx TP1 ga yetishi)
-                    _p1_hit_by_mt5 = (len(_sig_poss) == 1)
-                    _p1_hit_by_px = (_target_tp1 > 0 and hit_above(_target_tp1))
+                    # v223: Lot 1 MT5 da FAQATGINA avval 2 ta ochilib, endi 1 tasi yopilgandagina Lot 1 TP1 deb tan olinadi!
+                    # Agar MT5 da hali 2 ta pozitsiya ochiq bo'lsa — Lot 2 ga HECH QACHON tegilmaydi!
+                    _max_seen = self._exness_max_pos.get(int(signal.id), 0)
+                    _p1_hit_by_mt5 = (_max_seen >= 2 and len(_sig_poss) == 1)
 
-                    if (_p1_hit_by_mt5 or _p1_hit_by_px) and int(signal.id) not in self._exness_lot1_notified:
+                    if _p1_hit_by_mt5 and int(signal.id) not in self._exness_lot1_notified:
                         self._exness_lot1_notified.add(int(signal.id))
                         _rem_p = _sig_poss[0] if _sig_poss else {}
                         _rem_ticket = int(_rem_p.get("ticket", 0))
@@ -889,10 +897,16 @@ class SignalTracker:
                         except Exception as _p_sync_err:
                             logger.debug("[TRACKER] Paper DB sync: %s", _p_sync_err)
 
+                        # 4. Dinamik pip matni (+10 pip, +20 pip, +30 pip)
+                        from app.engine.sizing import pip_size as _psz_calc
+                        _pip_sz = float(_psz_calc(signal.symbol or "XAUUSD") or 0.1)
+                        _p1_pips_num = int(round(abs(_target_tp1 - _ent_val) / _pip_sz)) if (_target_tp1 and _ent_val and _pip_sz) else 30
+                        _pip_txt = f"+{_p1_pips_num} pip" if _p1_pips_num > 0 else "+30 pip"
+
                         no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
                         if notifier:
                             await notifier.send_event(
-                                f"🎯 <b>{no}{signal.symbol}</b> — <b>Exness: Lot 1 TP1 (+30 pip) da yopildi!</b>\n"
+                                f"🎯 <b>{no}{signal.symbol}</b> — <b>Exness: Lot 1 TP1 ({_pip_txt}) da yopildi!</b>\n"
                                 f"   🛡 <b>Lot 2 Stop Loss'i Breakeven (zararsiz: {format_price(_be_sl)}) darajasiga o'tkazildi!</b>\n"
                                 f"   Lot 2 ochiq holda TP2 sari davom etmoqda."
                             )
@@ -911,6 +925,8 @@ class SignalTracker:
                     self._seen_exness_open.discard(int(signal.id))
                     self._exness_empty_ticks.pop(int(signal.id), None)
                     self._exness_pos_count.pop(int(signal.id), None)
+                    if hasattr(self, "_exness_max_pos"):
+                        self._exness_max_pos.pop(int(signal.id), None)
                     lot1_was_notified = (int(signal.id) in self._exness_lot1_notified)
                     self._exness_lot1_notified.discard(int(signal.id))
 
@@ -990,18 +1006,24 @@ class SignalTracker:
                         except Exception:
                             pass
 
-                        # v220: Natijani to'g'ri va halol klassifikatsiya qilish
+                        _sl_f = float(signal.sl or 0.0)
+                        _hit_chan_sl = (_real_exit_px <= _sl_f + 0.3) if _buy else (_real_exit_px >= _sl_f - 0.3) if (_real_exit_px > 0 and _sl_f > 0) else False
+
+                        # v223: Natijani to'g'ri va halol klassifikatsiya qilish (real MT5 PnL va sababi bo'yicha)
                         if _pnl_diff > 0.05 or lot1_was_notified:
                             _is_win = True
                             _res_str = "WIN"
+                            _fin_reason = "TAKE PROFIT (Kanal maqsadi)"
                             signal.status = SignalStatus.TP2_HIT.value
                         elif _pnl_diff < -0.10:
                             _is_win = False
                             _res_str = "LOSS"
+                            _fin_reason = "STOP LOSS (Kanal stopi)" if _hit_chan_sl else "Qo'lda / Bozor narxida yopildi (Stopgacha bormadi)"
                             signal.status = SignalStatus.SL_HIT.value
                         else:
                             _is_win = False
                             _res_str = "BREAKEVEN"
+                            _fin_reason = "BREAKEVEN (Zararsiz yopildi)"
                             signal.status = SignalStatus.BREAKEVEN.value
 
                         signal.result = _res_str
@@ -1010,7 +1032,8 @@ class SignalTracker:
 
                         await self._finish_signal(session, signal, notifier,
                                                   exit_price=_real_exit_px,
-                                                  reason=_res_str)
+                                                  reason=_fin_reason,
+                                                  exness_deals=_out_deals)
                         return
                     except Exception as _ex_close_err:
                         logger.warning("[TRACKER] Exness auto-close xatosi: %s", _ex_close_err)
@@ -1355,10 +1378,15 @@ class SignalTracker:
             except Exception as _b_be_err:
                 logger.debug("[TRACKER] MT5 Lot 2 BE modify xatosi: %s", _b_be_err)
 
+            from app.engine.sizing import pip_size as _psz_calc_p
+            _pip_sz_p = float(_psz_calc_p(signal.symbol or "XAUUSD") or 0.1)
+            _p1_pips_p = int(round(abs(_target_tp1 - _ent_f) / _pip_sz_p)) if (_target_tp1 and _ent_f and _pip_sz_p) else 30
+            _pip_txt_p = f"+{_p1_pips_p} pip" if _p1_pips_p > 0 else "+30 pip"
+
             no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
             if notifier:
                 await notifier.send_event(
-                    (f"🎯 <b>{no}{signal.symbol}</b> — <b>Lot 1 TP1 (+30 pip) da yopildi!</b>\n"
+                    (f"🎯 <b>{no}{signal.symbol}</b> — <b>Lot 1 TP1 ({_pip_txt_p}) da yopildi!</b>\n"
                      f"   🛡 <b>Lot 2 Stop Loss'i Breakeven darajasiga surildi ({format_price(_be_sl)})!</b>\n"
                      f"   Lot 2 ochiq holda TP2 ({format_price(_target_tp2)}) sari davom etmoqda.")
                 )
@@ -1392,7 +1420,8 @@ class SignalTracker:
 
     async def _finish_signal(self, session, signal, notifier, *,
                              exit_price: float, r_hint: float | None = None,
-                             reason: str = "") -> None:
+                             reason: str = "",
+                             exness_deals: list | None = None) -> None:
         sid = int(getattr(signal, "id", 0) or 0)
         if sid and sid in self._finished_signals:
             logger.info("[TRACKER] #%s signal allaqachon finish qilingan, dublikat to'xtatildi", sid)
@@ -1486,7 +1515,7 @@ class SignalTracker:
         if notifier and not _silent:
             try:
                 await session.refresh(signal)
-                await notifier.send_result(signal)
+                await notifier.send_result(signal, exness_deals=exness_deals)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[TRACKER] result: %s", exc)
         elif notifier and _silent:

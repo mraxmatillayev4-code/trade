@@ -392,21 +392,31 @@ class ExnessDirectBridge:
         return await self.positions()
 
     async def history_deals(self, limit: int = 10) -> list[dict[str, Any]]:
-        """v157: Yopilgan bitimlar va hisob operatsiyalari (deals history)."""
+        """v157/v223: Yopilgan bitimlar va hisob operatsiyalari (deals history)."""
         if not await self.ensure_connected():
             return []
         try:
             res_deals = []
+            deals = []
             if hasattr(self.client, "get_history"):
                 fn = getattr(self.client, "get_history")
-                r = fn()
-                out = await asyncio.wait_for(r, timeout=8.0) if asyncio.iscoroutine(r) else r
-                deals = []
+                # v223: Tarix so'roviga from_ts berish (so'nggi 3 kun) — server qotib qolmasligi uchun
+                _from_t = int(time.time() - 86400 * 3)
+                try:
+                    r = fn(from_ts=_from_t)
+                except TypeError:
+                    r = fn()
+                out = await asyncio.wait_for(r, timeout=10.0) if asyncio.iscoroutine(r) else r
                 if isinstance(out, (tuple, list)):
                     if len(out) > 0 and isinstance(out[0], (list, tuple)):
                         deals = out[0]
                     else:
                         deals = out
+
+            if not deals and hasattr(self.client, "sync") and hasattr(self.client.sync, "deals"):
+                d_obj = getattr(self.client.sync, "deals", None)
+                if d_obj:
+                    deals = list(d_obj.values() if isinstance(d_obj, dict) else d_obj)
 
                 # Position ID lar bo'yicha kirish (IN) deal larini xaritalash.
                 # MT5 da pozitsiyani yopishda (OUT) deal tipi teskari bo'ladi:

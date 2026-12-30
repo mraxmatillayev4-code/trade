@@ -703,12 +703,32 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
     ]
 
     real_pnl = None
+    deal_pips: list[float] = []
     if is_exness and exness_deals:
-        real_pnl = sum(float(x.get("profit") or 0.0) for x in exness_deals)
+        real_pnl = round(sum(float(x.get("profit") or 0.0) for x in exness_deals), 2)
+        _is_buy = (str(signal.direction or "BUY").upper() == "BUY")
+        for d in exness_deals[:2]:
+            op = float(d.get("open_price") or d.get("price_position") or signal.entry or 0.0)
+            cp = float(d.get("close_price") or d.get("price") or 0.0)
+            prof = float(d.get("profit") or 0.0)
+            lot = float(d.get("lot") or d.get("volume") or 0.01)
+            if op > 0 and cp > 0 and _pip > 0:
+                p_diff = (cp - op) if _is_buy else (op - cp)
+                deal_pips.append(round(p_diff / _pip, 1))
+            elif lot > 0 and _pip > 0:
+                deal_pips.append(round(prof / (lot * 10.0), 1))
+            else:
+                deal_pips.append(0.0)
+
+    tot_pips = sum(deal_pips) if deal_pips else 0.0
 
     if won:
-        _tot_tp = p1_pips + p2_pips
-        lines.append(f"🎯 <b>Natija:</b> +{_tot_tp:,.0f} pip (Lot 1: +{p1_pips:,.0f}p, Lot 2: +{p2_pips:,.0f}p)")
+        if deal_pips:
+            p_details = ", ".join(f"Lot {i}: {p:+,.0f}p" for i, p in enumerate(deal_pips, 1))
+            lines.append(f"🎯 <b>Natija:</b> {tot_pips:+,.0f} pip ({p_details})")
+        else:
+            _tot_tp = p1_pips + p2_pips
+            lines.append(f"🎯 <b>Natija:</b> +{_tot_tp:,.0f} pip (Lot 1: +{p1_pips:,.0f}p, Lot 2: +{p2_pips:,.0f}p)")
         if real_pnl is not None:
             lines.append("────────────────")
             lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
@@ -720,7 +740,11 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
     elif be:
-        lines.append(f"🔵 <b>Natija:</b> +{p1_pips:,.0f} pip (Lot 1: +{p1_pips:,.0f}p, Lot 2: 0p BE)")
+        if deal_pips:
+            p_details = ", ".join(f"Lot {i}: {p:+,.0f}p" for i, p in enumerate(deal_pips, 1))
+            lines.append(f"🔵 <b>Natija:</b> {tot_pips:+,.0f} pip ({p_details})")
+        else:
+            lines.append(f"🔵 <b>Natija:</b> +{p1_pips:,.0f} pip (Lot 1: +{p1_pips:,.0f}p, Lot 2: 0p BE)")
         if real_pnl is not None:
             lines.append("────────────────")
             lines.append("🧾 <b>Real Exness MT5 kvitansiyasi:</b>")
@@ -732,9 +756,28 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
     else:
-        lines.append("📌 <b>Sabab:</b> STOP LOSS (Kanal stopi)")
-        _tot_sl = _sl_pips * 2.0
-        lines.append(f"🛑 <b>Natija:</b> -{_tot_sl:,.0f} pip (Lot 1: -{_sl_pips:,.0f}p, Lot 2: -{_sl_pips:,.0f}p)")
+        # v223: Sababni haqiqiy holatga qarab aniqlash (soxta Kanal stopi emas!)
+        _cp = float(signal.close_price or 0.0)
+        _sl_p = float(signal.sl or 0.0)
+        _is_buy = str(signal.direction or "BUY").upper() == "BUY"
+        _hit_channel_sl = (_cp <= _sl_p + 0.3) if _is_buy else (_cp >= _sl_p - 0.3) if (_cp > 0 and _sl_p > 0) else False
+
+        if _hit_channel_sl:
+            lines.append("📌 <b>Sabab:</b> STOP LOSS (Kanal stopi)")
+        elif any(abs(p) > 10.0 for p in deal_pips) and not _hit_channel_sl:
+            lines.append("📌 <b>Sabab:</b> Qo'lda / Bozor narxida yopildi (Stopgacha bormadi)")
+        elif any(abs(p) <= 5.0 for p in deal_pips):
+            lines.append("📌 <b>Sabab:</b> STOP LOSS (Breakeven / Kirish narxida)")
+        else:
+            lines.append("📌 <b>Sabab:</b> Qo'lda / Bozor narxida yopildi (Stopgacha bormadi)")
+
+        if deal_pips:
+            p_details = ", ".join(f"Lot {i}: {p:+,.0f}p" for i, p in enumerate(deal_pips, 1))
+            lines.append(f"🛑 <b>Natija:</b> {tot_pips:+,.0f} pip ({p_details})")
+        else:
+            _tot_sl = _sl_pips * 2.0
+            lines.append(f"🛑 <b>Natija:</b> -{_tot_sl:,.0f} pip (Lot 1: -{_sl_pips:,.0f}p, Lot 2: -{_sl_pips:,.0f}p)")
+
         if real_pnl is None and is_exness and _sl_pips > 0:
             real_pnl = -round(_sl_pips * _pip * 2.0, 2)
         if real_pnl is not None:
@@ -805,7 +848,13 @@ def format_result(signal: Signal, paper_rows: list | None = None,
             story.append(f"Lot 1 <b>+{p1_pips:,.0f} pip</b> da foyda olindi.")
             story.append(f"Lot 2 Breakeven (kirish narxida) zararsiz yopildi.")
         else:
-            story.append("Narx kanal Stop Loss darajasiga tegdi va bitim yopildi.")
+            _cp = float(signal.close_price or 0.0)
+            _sl_p = float(signal.sl or 0.0)
+            _hit_sl = (_cp <= _sl_p + 0.3) if buy else (_cp >= _sl_p - 0.3) if (_cp > 0 and _sl_p > 0) else False
+            if _hit_sl:
+                story.append("Narx kanal Stop Loss darajasiga tegdi va bitim yopildi.")
+            else:
+                story.append("Bitim bozor narxida / qo'lda yopildi (kanal stopiga bormadi).")
 
         natija_icon = "🟢 FOYDA" if tot_prof > 0.05 else ("🔵 ZARARSIZ" if abs(tot_prof) <= 0.05 else "🔴 ZARAR")
         jami_lines.append(f"🏷 Holat: <b>{natija_icon}</b>")
@@ -1206,7 +1255,7 @@ class TelegramNotifier:
         logger.info("[NOTIFY] signal #%s %s → admin:%d user:%d trial:%d",
                     signal.id, signal.symbol, len(admins), len(actual_wl), len(trial))
 
-    async def send_result(self, signal: Signal) -> None:
+    async def send_result(self, signal: Signal, exness_deals: list | None = None) -> None:
         sig_id = int(getattr(signal, "id", 0) or 0)
         if sig_id and sig_id in self._sent_result_signals:
             logger.warning("[NOTIFY] Signal #%s natija kartasi allaqachon yuborilgan, dublikat bloklandi!", sig_id)
@@ -1238,9 +1287,9 @@ class TelegramNotifier:
             # Agar adminga alohida pozitsiya ochilmagan bo'lsa, mavjud birinchi pozitsiyadan foydalanamiz
             own = [p for p in rows if p.user_id == rows[0].user_id]
 
-        # v174: REAL EXNESS HISOBI INTEGRATSIYASI (Virtual hisob uzilgan!)
+        # v174/v223: REAL EXNESS HISOBI INTEGRATSIYASI (Virtual hisob uzilgan!)
         _exness_active = False
-        _exness_deals = []
+        _exness_deals = list(exness_deals) if exness_deals else []
         _b_bal = 0.0
         _b_eq = 0.0
         _bcfg = None
@@ -1272,19 +1321,20 @@ class TelegramNotifier:
                     except Exception as _e_inf:
                         logger.debug("[NOTIFY] live balance error: %s", _e_inf)
 
-                    try:
-                        _recent_deals = await asyncio.wait_for(_br.history_deals(limit=15), timeout=8.0) or []
-                        sig_canon = str(signal.symbol or "").upper().replace("/", "").replace("_", "").replace("-", "")
-                        sig_ts = signal.created_at.timestamp() if getattr(signal, "created_at", None) else 0.0
-                        for d in _recent_deals:
-                            d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "").replace("-", "")
-                            d_time = float(d.get("time") or 0.0)
-                            d_entry = str(d.get("entry") or "").upper().strip()
-                            if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or (d_sym and d_sym in sig_canon):
-                                if (d_time >= (sig_ts - 300)) and (d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0):
-                                    _exness_deals.append(d)
-                    except Exception as _e_d:
-                        logger.debug("[NOTIFY] live deals error: %s", _e_d)
+                    if not _exness_deals:
+                        try:
+                            _recent_deals = await asyncio.wait_for(_br.history_deals(limit=15), timeout=8.0) or []
+                            sig_canon = str(signal.symbol or "").upper().replace("/", "").replace("_", "").replace("-", "")
+                            for d in _recent_deals:
+                                d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "").replace("-", "")
+                                d_entry = str(d.get("entry") or "").upper().strip()
+                                if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or (d_sym and d_sym in sig_canon):
+                                    if d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0:
+                                        _exness_deals.append(d)
+                            if _exness_deals:
+                                _exness_deals = _exness_deals[:2]
+                        except Exception as _e_d:
+                            logger.debug("[NOTIFY] live deals error: %s", _e_d)
         except Exception as _b_err:
             logger.debug("[NOTIFY] broker init: %s", _b_err)
 
