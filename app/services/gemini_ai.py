@@ -33,9 +33,11 @@ _URL = "https://generativelanguage.googleapis.com/v1beta/models/{m}:generateCont
 _CAP_H = 120          # soatiga extract limiti (v159: AI-first uchun kengaytirildi)
 _cap: dict = {"t": 0.0, "n": 0}
 
-_CAND = re.compile(r"(buy|sell|sel|sot|long|short|zona|zone|sl|stop|tp\s*\d|"
-                   r"\d{1,7}[.,]\d{1,7}\s*-\s*\d{1,7}[.,]\d{1,7}|\d+\s*pip)",
-                   re.I)
+_CAND = re.compile(
+    r"\b(?:buy|sell|sel|long|short|zona|zone|sl|stop(?:\s*loss)?|tp\s*\d)\b|"
+    r"\d{1,7}[.,]\d{1,7}\s*-\s*\d{1,7}[.,]\d{1,7}|\d+\s*pip",
+    re.I
+)
 
 
 async def _get_models(cl: httpx.AsyncClient, key: str) -> list[str]:
