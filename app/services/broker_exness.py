@@ -625,7 +625,7 @@ class ExnessDirectBridge:
 
         return {"ok": True, "closed": closed_cnt, "price": last_px}
 
-    async def modify_sl(self, symbol: str, comment: str,
+    async def modify_sl(self, symbol: str, comment: str = "",
                         lot: float = 0.0, sl: float = 0.0,
                         ticket: int = 0) -> dict:
         """Ochiq pozitsiyaning Stop-Loss darajasini o'zgartirish (masalan Lot2 ni Breakeven ga o'tkazish)."""
@@ -638,17 +638,19 @@ class ExnessDirectBridge:
         target_sym = (symbol or "").strip().upper()
         target_comm = (comment or "").strip()
 
+        from mt5direct.constants.orders import ORDER_BUY, TRADE_ACTION_SLTP, FILLING_RETURN
+
         for p in poss:
+            _matched = False
             t_curr = int(p.get("ticket") or 0)
             if ticket and t_curr == ticket:
                 _matched = True
             else:
                 p_sym = str(p.get("symbol") or "").upper()
-                if target_sym and not (target_sym in p_sym or p_sym in target_sym):
+                if target_sym and not (target_sym in p_sym or p_sym in target_sym or ("XAU" in target_sym and "XAU" in p_sym)):
                     continue
                 p_comm = str(p.get("comment") or "")
                 # v138: Izohni moslashuvchan tekshirish (SINO Lot2, SINO Lot2 BE, SINO...)
-                _matched = False
                 if not target_comm:
                     _matched = True
                 elif target_comm in p_comm or p_comm in target_comm:
@@ -659,21 +661,40 @@ class ExnessDirectBridge:
                     _matched = True
                 elif "SINO" in p_comm and len(poss) == 1:
                     _matched = True
+                elif len(poss) == 1:
+                    _matched = True
 
             if _matched:
                 t = int(p["ticket"])
+                actual_sym = self.resolve_symbol(str(p.get("symbol") or symbol or "XAUUSD"))
                 tp_val = float(p.get("tp") or 0.0)
+                sl_val = float(sl or 0.0)
                 try:
+                    # 1-usul: client.trade orqali bevosita SLTP buyrug'i (wait_trade_result bloklanishini chetlab o'tadi)
                     outcome = await asyncio.wait_for(
-                        self.client.modify_sl_tp(str(p["symbol"]), t, sl=float(sl), tp=tp_val),
-                        timeout=15.0,
+                        self.client.trade(
+                            ORDER_BUY, actual_sym, 0.0, sl=sl_val, tp=tp_val, position=t,
+                            exec_mode=TRADE_ACTION_SLTP, filling_ea=FILLING_RETURN,
+                        ),
+                        timeout=10.0,
                     )
                     retcode = int(getattr(outcome, "retcode", -1)) if outcome else -1
                     if retcode in SUCCESS_RETCODES:
-                        logger.info("[EXNESS] SL muvaffaqiyatli surildi: ticket=%s sl=%.2f", t, sl)
+                        logger.info("[EXNESS] SL muvaffaqiyatli surildi: ticket=%s sym=%s sl=%.2f retcode=%s", t, actual_sym, sl_val, retcode)
                         return {"ok": True}
+
+                    # Agar birinchi usul boshqa retcode bersa, modify_sl_tp zaxirasini tekshirish
+                    outcome2 = await asyncio.wait_for(
+                        self.client.modify_sl_tp(actual_sym, t, sl=sl_val, tp=tp_val),
+                        timeout=5.0,
+                    )
+                    retcode2 = int(getattr(outcome2, "retcode", -1)) if outcome2 else -1
+                    if retcode2 in SUCCESS_RETCODES:
+                        logger.info("[EXNESS] SL zaxira usulida surildi: ticket=%s sl=%.2f", t, sl_val)
+                        return {"ok": True}
+
                     err = getattr(outcome, "retcode_str", "") or RETCODES.get(retcode, str(retcode))
-                    return {"ok": False, "error": f"Modify rad etildi: {err}"}
+                    return {"ok": False, "error": f"Modify rad etildi: {err} (kod {retcode})"}
                 except Exception as exc:
                     return {"ok": False, "error": str(exc)}
 

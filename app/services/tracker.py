@@ -817,31 +817,24 @@ class SignalTracker:
                     prev_count = self._exness_pos_count.get(int(signal.id), len(_sig_poss))
                     self._exness_pos_count[int(signal.id)] = len(_sig_poss)
 
-                    # v216: Agar avval 2 ta (yoki ko'proq) pozitsiya bo'lib, hozir 1 taga kamaygan bo'lsa:
+                    # v218: Agar avval 2 ta (yoki ko'proq) pozitsiya bo'lib, hozir 1 taga kamaygan bo'lsa:
                     # demak MT5 da Lot 1 yopilgan va Lot 2 Breakeven ga o'tishi kerak!
                     if (prev_count >= 2 or int(signal.id) in self._seen_exness_open) and len(_sig_poss) == 1 and int(signal.id) not in self._exness_lot1_notified:
                         self._exness_lot1_notified.add(int(signal.id))
                         _rem_p = _sig_poss[0]
                         _rem_ticket = int(_rem_p.get("ticket", 0))
                         _rem_sym = str(_rem_p.get("symbol") or signal.symbol or "XAUUSD")
-                        _rem_tp = float(_rem_p.get("tp") or 0.0)
-                        _ent_val = float(_rem_p.get("open_price") or signal.entry or 0.0)
+                        _ent_val = float(_rem_p.get("price_open") or _rem_p.get("price") or signal.entry or 0.0)
                         _be_sl = round(_ent_val, 2 if _ent_val > 500 else 5)
 
                         # 1. Bevosita Exness MT5 serverida Lot 2 SL ni Breakeven (kirish narxi)ga surish
-                        if _ex_b and _rem_ticket > 0:
+                        if _ex_b:
                             try:
-                                if hasattr(_ex_b, "client") and _ex_b.client:
-                                    res_mod = await asyncio.wait_for(
-                                        _ex_b.client.modify_sl_tp(_rem_sym, _rem_ticket, sl=float(_be_sl), tp=_rem_tp),
-                                        timeout=10.0,
-                                    )
-                                    logger.info("[TRACKER] Exness Lot 2 ticket=%s BE ga surildi (SL=%.2f, res=%s)", _rem_ticket, _be_sl, res_mod)
-                                else:
-                                    await asyncio.wait_for(
-                                        _ex_b.modify_sl(_rem_sym, "SINO Lot2", sl=float(_be_sl), ticket=_rem_ticket),
-                                        timeout=10.0,
-                                    )
+                                res_mod = await asyncio.wait_for(
+                                    _ex_b.modify_sl(_rem_sym, "SINO Lot2", sl=float(_be_sl), ticket=_rem_ticket),
+                                    timeout=12.0,
+                                )
+                                logger.info("[TRACKER] Exness Lot 2 ticket=%s BE ga surildi (SL=%.2f, res=%s)", _rem_ticket, _be_sl, res_mod)
                             except Exception as _m_err:
                                 logger.warning("[TRACKER] Exness Lot 2 SL modify xatosi: %s", _m_err)
 
