@@ -1454,15 +1454,22 @@ async def _active_signals_count(session, direction: str | None = None,
     from app.database.models.paper import PaperPosition
     from app.database.models.signal import Signal
 
-    # v222: Exness MT5 jonli brokeri ulangan bo'lsa va MT5 da 0 ta ochiq pozitsiya bo'lsa:
-    # MT5 — yagona haqiqat manbai (Ground Truth)! Baza "arvoh" qoldiq bo'lsa yangi signal bloklanmaydi!
+    # v224: Exness MT5 — YAGONA HAQIQAT MANBAI (Ground Truth)!
+    # Virtual paper emas, faqat MT5 dagi real pozitsiyalar tekshiriladi!
     try:
         from app.services.broker_exness import get_exness_bridge
         br = await get_exness_bridge(session)
         if br and await br.ensure_connected():
             pos_list = await br.positions()
-            if pos_list is not None and len(pos_list) == 0:
-                return 0
+            if pos_list is not None:
+                if not direction:
+                    return len(pos_list)
+                dir_u = str(direction).upper()
+                c_matches = [
+                    p for p in pos_list
+                    if str(p.get("type", "")).upper().startswith(dir_u)
+                ]
+                return len(c_matches)
     except Exception as _b_err:
         logger.debug("[CH] broker MT5 tekshiruvi: %s", _b_err)
 
@@ -2364,15 +2371,21 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                 "[CH] QARAMA-QARSHI %s ochiq (%d ta) — yangi %s signal olinmadi: %s (%s)",
                 other_dir, n_other, direction.value, symbol, src)
             try:
-                await _alert_once(
-                    "opposite:" + str(direction.value), src,
-                    f"\u23F8 <b>Qarama-qarshi yo\'nalish ochiq</b>: {other_dir} ({n_other} ta).\n"
-                    f"Yangi {direction.value} signal olinmadi \u2014 {symbol} ({_esc(src)}).\n"
-                    "<i>Bir vaqtda faqat BITTA yo'nalish ishlaydi: yo 3 ta SELL, yo 3 ta BUY. "
-                    "Ochig'i yopilgach bot keyingi YANGI signalni oladi.</i>"
+                dir_emo = "🟢 BUY" if direction.value == "BUY" else "🔴 SELL"
+                other_emo = "🟢 BUY" if other_dir == "BUY" else "🔴 SELL"
+                msg_opp = (
+                    f"⚠️ <b>SIGNAL MT5 DA OCHILMADI: QARAMA-QARSHI SAVDO MAVJUD!</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"📢 <b>Yangi signal:</b> {dir_emo} <b>{symbol}</b> (Manba: {_esc(src)})\n"
+                    f"📌 <b>Sabab:</b> Sizning Exness MT5 hisobingizda allaqachon {other_emo} bitimi ochiq turibdi ({n_other} ta lot)!\n\n"
+                    f"🛡 <b>Nima uchun ochilmadi?</b>\n"
+                    f"Oltin bo'yicha bir vaqtda ham BUY, ham SELL ushlab turish hisobingizga ortiqcha spred va zarar keltiradi.\n\n"
+                    f"💡 <b>Nima qilish kerak:</b>\n"
+                    f"Agar ushbu {direction.value} signaliga kirmoqchi bo'lsangiz, avval MT5 dagi ochiq {other_dir} bitimlarini yoping."
                 )
-            except Exception:  # noqa: BLE001
-                pass
+                await tell_admin(msg_opp)
+            except Exception as _t_err:
+                logger.debug("[CH] opp tell_admin: %s", _t_err)
             return "opposite"
     except Exception as exc:  # noqa: BLE001
         logger.warning("[CH] qarama-qarshi yo'nalish tekshiruvi: %s", exc)
@@ -2542,6 +2555,94 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                     signal.entry_low or 0, signal.entry_high or 0,
                     signal.entry_note or "")
         return "ok"
+
+    # v224: HAQIQIY EXNESS MT5 IJROSI (Virtual muhit va soxta 'KIRISH BAJARILDI' yo'q!)
+    from app.services import broker as _brk_direct
+    from app.services.broker_exness_exec import _fresh_bridge
+    _bcfg_direct = await _brk_direct.load_cfg(session)
+    _is_ex_direct = _brk_direct.is_ready(_bcfg_direct) and _brk_direct.is_exness(_bcfg_direct)
+
+    if _is_ex_direct:
+        _bridge = _fresh_bridge(_bcfg_direct)
+        if _bridge and await _bridge.ensure_connected():
+            _sym_actual = _bridge.resolve_symbol(symbol)
+            _side_str = str(direction.value).upper()
+            _sl_f = float(signal.sl or 0.0)
+            _tp1_f = float(signal.tp1 or 0.0)
+            _tp2_f = float(signal.tp2 or signal.tp3 or 0.0)
+
+            from app.services import lot_settings as _LS_d
+            _parts_d = await _LS_d.get_parts_config(session, None)
+            _lot_d = float(_parts_d.get("p1_lot", 0.01) or 0.01)
+
+            # 1. Lot 1 ochish
+            res1 = await _bridge.open_market(_sym_actual, _side_str, _lot_d, sl=_sl_f, tp=_tp1_f, comment="SINO Lot1")
+            # 2. Lot 2 ochish
+            res2 = await _bridge.open_market(_sym_actual, _side_str, _lot_d, sl=_sl_f, tp=_tp2_f, comment="SINO Lot2")
+
+            _t1 = int(res1.get("ticket") or 0) if res1.get("ok") else 0
+            _t2 = int(res2.get("ticket") or 0) if res2.get("ok") else 0
+
+            if _t1 > 0 or _t2 > 0:
+                # MT5 da bitimlar haqiqatan ochildi!
+                _open_px = float(res1.get("price") or res2.get("price") or signal.entry or 0.0)
+                signal.entry = _open_px
+                signal.is_active = True
+                await session.commit()
+
+                # Tracker ga aynan shu signalning MT5 ticketlarini biriktirish (kechikish va aralashishni yo'qotadi)
+                if _tracker is not None:
+                    if not hasattr(_tracker, "_exness_seen_tickets"):
+                        _tracker._exness_seen_tickets = {}
+                    _sig_tkts = {t for t in (_t1, _t2) if t > 0}
+                    if _sig_tkts:
+                        _tracker._exness_seen_tickets.setdefault(int(signal.id), set()).update(_sig_tkts)
+
+                # Paper positions yaratish (faqat MT5 ga bog'liq kuzatuv uchun)
+                if _paper is not None:
+                    try:
+                        db_ids = await crud.get_all_active_users(session)
+                        user_ids = _recipient_ids(settings, db_ids)
+                        await _paper.open_for_signal(session, signal, user_ids)
+                    except Exception:
+                        pass
+
+                # Foydalanuvchiga 100% haqiqiy MT5 tasdig'i bilan xabar berish
+                _p1_pips_txt = f"+{int(_parts_d.get('p1_pips', 30))} pip"
+                _p2_pips_txt = f"+{int(_parts_d.get('p2_pips', 50))} pip"
+                _dir_emo = "🟢 BUY" if _side_str == "BUY" else "🔴 SELL"
+                _tickets_txt = f"#{_t1} (Lot 1), #{_t2} (Lot 2)" if (_t1 and _t2) else f"#{_t1 or _t2}"
+
+                from app.engine.sizing import pip_size as _PSZ_O
+                _pip_o = float(_PSZ_O(signal.symbol) or 0.1)
+                _sl_pips_o = abs(_open_px - _sl_f) / _pip_o if (_pip_o > 0 and _open_px > 0 and _sl_f > 0) else 0.0
+
+                await tell_admin(
+                    f"✅ <b>EXNESS MT5 DA BITIM OCHILDI!</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"💰 <b>{symbol}</b>  •  {_dir_emo}\n"
+                    f"📡 <b>Manba:</b> {_esc(src)}\n"
+                    f"🧾 <b>MT5 Ticketlar:</b> <code>{_tickets_txt}</code>\n"
+                    f"▶️ <b>Haqiqiy kirish:</b> <b>{_open_px:,.2f}</b>\n"
+                    f"🛑 <b>Stop Loss:</b> <b>{_sl_f:,.2f}</b> (-{_sl_pips_o:,.0f} pip)\n"
+                    f"🎯 <b>Lot 1 TP:</b> <b>{_tp1_f:,.2f}</b> ({_p1_pips_txt})\n"
+                    f"🎯 <b>Lot 2 TP:</b> <b>{_tp2_f:,.2f}</b> ({_p2_pips_txt})\n"
+                    f"⚡️ <i>Haqiqiy Exness hisobingizda bitimlar ochildi va kuzatuvga olindi.</i>"
+                )
+                return "ok"
+            else:
+                # MT5 rad etdi!
+                _err_msg = str(res1.get("error") or res2.get("error") or "Broker buyurtmani qabul qilmadi")
+                signal.is_active = False
+                await session.commit()
+                await tell_admin(
+                    f"❌ <b>SIGNAL EXNESS MT5 DA OCHILMADI!</b>\n"
+                    f"━━━━━━━━━━━━━━━━\n"
+                    f"📢 <b>Signal:</b> {_side_str} <b>{symbol}</b> (Manba: {_esc(src)})\n"
+                    f"📌 <b>Broker rad etish sababi:</b> <b>{_err_msg}</b>\n"
+                    f"⚠️ <i>MT5 da savdo ochilmagani sababli hech qanday soxta 'KIRISH BAJARILDI' xabari berilmadi.</i>"
+                )
+                return "broker_rejected"
 
     if _paper is not None:
         try:

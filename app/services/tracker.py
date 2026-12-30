@@ -796,12 +796,29 @@ class SignalTracker:
                 if not _query_ok:
                     _b_poss = _b_cfg.get("positions") or []
 
-                _sig_poss = []
-                _sig_poss = []
-                for _bp in (_b_poss or []):
+                _sig_dir = str(signal.direction or "").upper().strip()
+                _sig_tickets = getattr(self, "_exness_seen_tickets", {}).get(int(signal.id), set())
+
+                def _is_sig_pos(_bp: dict) -> bool:
                     _bp_sym = str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "")
-                    if _sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym):
-                        _sig_poss.append(_bp)
+                    _bp_type = str(_bp.get("type") or "").upper().strip()
+                    _bp_tkt = int(_bp.get("ticket") or 0)
+
+                    # 1. Agar ushbu signalning ochilgan ticketlari ma'lum bo'lsa — faqat o'sha ticketlarni qat'iy olamiz
+                    if _sig_tickets and _bp_tkt in _sig_tickets:
+                        return True
+
+                    # 2. Symbol va Yo'nalish (BUY vs SELL) qat'iy mos kelishi shart!
+                    # (Aks holda MT5 da ochiq turgan qarama-qarshi BUY bitimi SELL signalini bloklab turadi)
+                    _sym_match = (_sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym))
+                    _dir_match = (
+                        _bp_type == _sig_dir
+                        or (_sig_dir == "BUY" and _bp_type in ("0", "BUY"))
+                        or (_sig_dir == "SELL" and _bp_type in ("1", "SELL"))
+                    )
+                    return _sym_match and _dir_match
+
+                _sig_poss = [_bp for _bp in (_b_poss or []) if _is_sig_pos(_bp)]
 
                 # v218: Agar pozitsiya bo'sh ko'rinsa, lekin ilgari ochiq bo'lgan bo'lsa:
                 # MT5 serveridan majburiy qayta yangilab (refresh) tekshiramiz — bir lahzalik kesh xatosini yo'qotadi
@@ -811,11 +828,7 @@ class SignalTracker:
                         if _refreshed is not None and isinstance(_refreshed, list):
                             _b_poss = _refreshed
                             _query_ok = True
-                            _sig_poss = [
-                                _bp for _bp in _b_poss
-                                if _sig_sym in str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "")
-                                or str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "").startswith(_sig_sym)
-                            ]
+                            _sig_poss = [_bp for _bp in _b_poss if _is_sig_pos(_bp)]
                     except Exception as _ref_err:
                         logger.debug("[TRACKER] refresh_positions xatosi: %s", _ref_err)
 
@@ -946,8 +959,12 @@ class SignalTracker:
                                     _t_match = bool(_sig_tickets and (d_pos in _sig_tickets or d_tkt in _sig_tickets))
                                     _sym_match = (_sig_sym in d_sym or d_sym.startswith(_sig_sym) or ("XAU" in _sig_sym and "XAU" in d_sym))
 
-                                    if (_t_match or (_sym_match and (d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0))):
-                                        _out_deals.append(d)
+                                    if _sig_tickets:
+                                        if _t_match:
+                                            _out_deals.append(d)
+                                    else:
+                                        if _sym_match and (d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0):
+                                            _out_deals.append(d)
                             except Exception as _d_err:
                                 logger.debug("[TRACKER] history_deals xatosi: %s", _d_err)
                                 _out_deals = []

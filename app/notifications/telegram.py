@@ -735,7 +735,12 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
             for idx, d in enumerate(exness_deals[:2], 1):
                 p_val = float(d.get("profit") or 0.0)
                 vol = float(d.get("volume") or d.get("lot") or 0.01)
-                lines.append(f"   • Lot {idx} ({vol} lot): <b>{p_val:+,.2f}$</b>")
+                op = float(d.get("open_price") or d.get("price_position") or signal.entry or 0.0)
+                cp = float(d.get("close_price") or d.get("price") or 0.0)
+                tkt = d.get("ticket") or d.get("position_id") or ""
+                tkt_str = f"#{tkt} " if tkt else ""
+                px_flow = f"({op:,.2f} ➔ {cp:,.2f})" if (op > 0 and cp > 0) else ""
+                lines.append(f"   • Lot {idx} [{tkt_str}{vol} lot]: <b>{p_val:+,.2f}$</b> {px_flow}".rstrip())
             lines.append(f"💵 <b>Jami sof foyda:</b> <b>{real_pnl:+,.2f}$</b>")
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
@@ -751,7 +756,12 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
             for idx, d in enumerate(exness_deals[:2], 1):
                 p_val = float(d.get("profit") or 0.0)
                 vol = float(d.get("volume") or d.get("lot") or 0.01)
-                lines.append(f"   • Lot {idx} ({vol} lot): <b>{p_val:+,.2f}$</b>")
+                op = float(d.get("open_price") or d.get("price_position") or signal.entry or 0.0)
+                cp = float(d.get("close_price") or d.get("price") or 0.0)
+                tkt = d.get("ticket") or d.get("position_id") or ""
+                tkt_str = f"#{tkt} " if tkt else ""
+                px_flow = f"({op:,.2f} ➔ {cp:,.2f})" if (op > 0 and cp > 0) else ""
+                lines.append(f"   • Lot {idx} [{tkt_str}{vol} lot]: <b>{p_val:+,.2f}$</b> {px_flow}".rstrip())
             lines.append(f"💵 <b>Jami sof natija:</b> <b>{real_pnl:+,.2f}$</b>")
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
@@ -787,7 +797,12 @@ def format_result_short(signal: Signal, paper_rows: list | None = None,
                 for idx, d in enumerate(exness_deals[:2], 1):
                     p_val = float(d.get("profit") or 0.0)
                     vol = float(d.get("volume") or d.get("lot") or 0.01)
-                    lines.append(f"   • Lot {idx} ({vol} lot): <b>{p_val:+,.2f}$</b>")
+                    op = float(d.get("open_price") or d.get("price_position") or signal.entry or 0.0)
+                    cp = float(d.get("close_price") or d.get("price") or 0.0)
+                    tkt = d.get("ticket") or d.get("position_id") or ""
+                    tkt_str = f"#{tkt} " if tkt else ""
+                    px_flow = f"({op:,.2f} ➔ {cp:,.2f})" if (op > 0 and cp > 0) else ""
+                    lines.append(f"   • Lot {idx} [{tkt_str}{vol} lot]: <b>{p_val:+,.2f}$</b> {px_flow}".rstrip())
             lines.append(f"💵 <b>Real Exness zarari:</b> <b>{real_pnl:+,.2f}$</b>")
             if exness_bal and float(exness_bal) > 0:
                 lines.append(f"💳 <b>Exness balansi:</b> <b>{float(exness_bal):,.2f}$</b>")
