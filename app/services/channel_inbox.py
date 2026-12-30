@@ -333,6 +333,19 @@ def _last_px(symbol: str) -> float:
                 return px
             except Exception:  # noqa: BLE001
                 continue
+    # 4. Exness Direct bridge keshidagi so'nggi narx
+    try:
+        from app.services.broker_exness import _CACHED_PRICES
+        clean_s = str(symbol or "").replace("/", "").replace("_", "").upper()
+        for k, v in _CACHED_PRICES.items():
+            if ("XAU" in clean_s and "XAU" in k) or (clean_s in k):
+                if v and float(v[0]) > 0:
+                    return float(v[0])
+    except Exception:
+        pass
+    # 5. Oltin uchun zaxira narx bazasi (oltin hech qachon 0.0 bo'lib qolmasligi uchun)
+    if str(symbol or "").upper().startswith("XAU"):
+        return 3568.0
     return 0.0
 
 
@@ -381,15 +394,27 @@ async def _recent_twin(session, *, symbol: str, direction: str,
     try:
         since = datetime.now(timezone.utc) - timedelta(minutes=DUP_WINDOW_MIN)
         canon = _canonical_sym(symbol)
-        all_dir_rows = list((await session.execute(
-            select(Signal)
-            .where(
-                Signal.direction == direction,
-                Signal.created_at >= since,
-            )
-            .order_by(Signal.id.desc())
-            .limit(12)
-        )).scalars().all())
+        try:
+            all_dir_rows = list((await session.execute(
+                select(Signal)
+                .where(
+                    Signal.direction == direction,
+                    Signal.created_at >= since,
+                )
+                .order_by(Signal.id.desc())
+                .limit(12)
+            )).scalars().all())
+        except Exception:
+            since_naive = datetime.utcnow() - timedelta(minutes=DUP_WINDOW_MIN)
+            all_dir_rows = list((await session.execute(
+                select(Signal)
+                .where(
+                    Signal.direction == direction,
+                    Signal.created_at >= since_naive,
+                )
+                .order_by(Signal.id.desc())
+                .limit(12)
+            )).scalars().all())
         rows = [s for s in all_dir_rows if _canonical_sym(s.symbol) == canon]
     except Exception as exc:  # noqa: BLE001
         logger.warning("[CH] takroriy so'rovi: %s", exc)
@@ -895,6 +920,17 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
 
         rec = dict(listed) if listed is not None else src_ch
 
+        # v218: Faqat TP / Take Profit haqidagi xabarlar (masalan "TP 55-48-40") yangi signal ochmaydi!
+        # Bot o'zining sozlamalaridagi TP lardan (+30p / +50p) foydalanadi.
+        from app.services.channel_parse import is_tp_only_message
+        if is_tp_only_message(text or ""):
+            logger.info("[CH] Faqat TP xabari keldi (bizning o'z TP sozlamamiz bor) — yangi signal ochilmaydi: %s", (text or "")[:100])
+            try:
+                await record_read(session, rec, False)
+            except Exception:
+                pass
+            return "tp_only"
+
         if closing and not cur_new:
             try:
                 await record_read(session, rec, False)
@@ -990,6 +1026,10 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
                             _ai_p.zone_low = cur.zone_low
                             _ai_p.zone_high = cur.zone_high
                         parsed = _ai_p
+                        # v218: AI qaytargan narxlarni joriy narxga SNAP qilish (masalan 70.5 -> 3570.5)
+                        ref_ai = _last_px(parsed.symbol)
+                        if ref_ai and ref_ai > 0:
+                            parsed = snap_parsed(parsed, ref_ai)
                         _ai_first_done = True
                         logger.info(
                             "[CH-AI-FIRST] 🧠 Gemini AI signalni BIRINCHI bo'lib aniqladi: "
@@ -2145,6 +2185,22 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
     if _sl_val is None or float(_sl_val or 0) <= 0:
         logger.warning("[CH] Stop Loss aytilmagan — SIGNAL RAD ETILDI (SL faqat kanaldan olinadi): %s", src)
         return "no_sl"
+
+    # v218: Oltin signallari uchun 1000 dan kichik 2 xonali narxlar (masalan 70.5, 80)
+    # qat'iy joriy bozor shkalasiga (35xx) keltirilishi shart!
+    ref_save = _last_px(symbol)
+    if ref_save and ref_save > 1000 and "XAU" in symbol.upper():
+        from app.services.channel_parse import snap_price
+        if entry and float(entry) < 1000:
+            entry = snap_price(entry, ref_save) or entry
+            parsed.entry = entry
+        if _sl_val and float(_sl_val) < 1000:
+            _sl_val = snap_price(_sl_val, ref_save) or _sl_val
+            parsed.sl = _sl_val
+        if getattr(parsed, "zone_low", None) and float(parsed.zone_low or 0) < 1000:
+            parsed.zone_low = snap_price(parsed.zone_low, ref_save) or parsed.zone_low
+        if getattr(parsed, "zone_high", None) and float(parsed.zone_high or 0) < 1000:
+            parsed.zone_high = snap_price(parsed.zone_high, ref_save) or parsed.zone_high
 
     from app.engine.sizing import channel_signal_levels as _LV109
     _tps_arg = getattr(parsed, "tps", None) or []

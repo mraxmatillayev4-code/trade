@@ -377,6 +377,20 @@ class ExnessDirectBridge:
             logger.warning("[EXNESS] positions: %s", exc)
             return None
 
+    async def refresh_positions(self) -> list[dict[str, Any]] | None:
+        """MT5 serveridan ochiq pozitsiyalarni to'liq qayta so'rab (re-seed) oladi."""
+        if not await self.ensure_connected():
+            return None
+        try:
+            if self.client and hasattr(self.client, "_run") and hasattr(self.client, "sync"):
+                await asyncio.wait_for(
+                    self.client._run(self.client.sync.positions.refresh),
+                    timeout=5.0,
+                )
+        except Exception as exc:
+            logger.debug("[EXNESS] refresh_positions xatosi: %s", exc)
+        return await self.positions()
+
     async def history_deals(self, limit: int = 10) -> list[dict[str, Any]]:
         """v157: Yopilgan bitimlar va hisob operatsiyalari (deals history)."""
         if not await self.ensure_connected():

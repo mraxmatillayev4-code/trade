@@ -131,6 +131,12 @@ def get_key() -> str:
 def looks_candidate(text: str) -> bool:
     """Gemini ga yuborishga arziydimi (raqam/yo'nalish izi bor)."""
     t = text or ""
+    try:
+        from app.services.channel_parse import is_tp_only_message
+        if is_tp_only_message(t):
+            return False
+    except Exception:
+        pass
     return bool(_CAND.search(t)) and 3 <= len(t) <= 1500
 
 

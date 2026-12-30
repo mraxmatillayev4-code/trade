@@ -797,10 +797,27 @@ class SignalTracker:
                     _b_poss = _b_cfg.get("positions") or []
 
                 _sig_poss = []
+                _sig_poss = []
                 for _bp in (_b_poss or []):
                     _bp_sym = str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "")
                     if _sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym):
                         _sig_poss.append(_bp)
+
+                # v218: Agar pozitsiya bo'sh ko'rinsa, lekin ilgari ochiq bo'lgan bo'lsa:
+                # MT5 serveridan majburiy qayta yangilab (refresh) tekshiramiz — bir lahzalik kesh xatosini yo'qotadi
+                if not _sig_poss and int(signal.id) in self._seen_exness_open and _ex_b:
+                    try:
+                        _refreshed = await asyncio.wait_for(_ex_b.refresh_positions(), timeout=4.0)
+                        if _refreshed is not None and isinstance(_refreshed, list):
+                            _b_poss = _refreshed
+                            _query_ok = True
+                            _sig_poss = [
+                                _bp for _bp in _b_poss
+                                if _sig_sym in str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "")
+                                or str(_bp.get("symbol") or "").upper().replace("/", "").replace("_", "").startswith(_sig_sym)
+                            ]
+                    except Exception as _ref_err:
+                        logger.debug("[TRACKER] refresh_positions xatosi: %s", _ref_err)
 
                 if _sig_poss:
                     _exness_positions_open = True
@@ -828,7 +845,7 @@ class SignalTracker:
                         _be_sl = round(_ent_val, 2 if _ent_val > 500 else 5)
 
                         # 1. Bevosita Exness MT5 serverida Lot 2 SL ni Breakeven (kirish narxi)ga surish
-                        if _ex_b:
+                        if _ex_b and _rem_ticket > 0:
                             try:
                                 res_mod = await asyncio.wait_for(
                                     _ex_b.modify_sl(_rem_sym, "SINO Lot2", sl=float(_be_sl), ticket=_rem_ticket),
@@ -869,40 +886,47 @@ class SignalTracker:
                         no = f"№{signal.signal_no} " if getattr(signal, "signal_no", None) else ""
                         if notifier:
                             await notifier.send_event(
-                                f"🎯 <b>{no}{signal.symbol}</b> — <b>Exness: Lot 1 yopildi!</b>\n"
+                                f"🎯 <b>{no}{signal.symbol}</b> — <b>Exness: Lot 1 TP1 da yopildi!</b>\n"
                                 f"   🛡 Lot 2 Stop Loss'i Breakeven (zararsiz: {format_price(_be_sl)}) darajasiga o'tkazildi.\n"
-                                f"   Bitim endi to'liq xavfsiz holatda davom etmoqda."
+                                f"   Lot 2 ochiq holda TP2 sari davom etmoqda."
                             )
                 else:
-                    # v215: Agar MT5 dan pozitsiya ko'rinmasa, bir martalik soxta tickka ishonmaymiz!
+                    # v215: Agar MT5 dan pozitsiya ko'rinmasa, empty ticks hisoblagichini oshiramiz
                     if _query_ok and int(signal.id) in self._seen_exness_open:
                         self._exness_empty_ticks[int(signal.id)] = self._exness_empty_ticks.get(int(signal.id), 0) + 1
 
-                # v217: Tezkor va xavfsiz yopilish tasdig'i:
-                # Agar MT5 Deals kvitansiyasida OUT deal tasdiqlansa — 1-soniyadayoq darhol yopiladi (kechikish yo'qoladi).
-                # Deals bo'lmasa, kamida 2 ta ketma-ket bo'sh tick kutadi (soxta yopilishdan himoya).
+                # v218: Signal faqat va faqat barcha pozitsiyalar MT5 da haqiqatdan yopilgandagina yopiladi!
                 _empty_cnt = self._exness_empty_ticks.get(int(signal.id), 0)
                 _ready_to_close = False
-                if _query_ok and (not _exness_positions_open) and positions and (int(signal.id) in self._seen_exness_open):
-                    if _empty_cnt >= 1:
-                        _sig_tickets = getattr(self, "_exness_seen_tickets", {}).get(int(signal.id), set())
-                        _sig_ts = signal.created_at.timestamp() if getattr(signal, "created_at", None) else 0.0
-                        _has_deal_confirm = False
-                        if _ex_b:
-                            try:
-                                _quick_deals = await asyncio.wait_for(_ex_b.history_deals(limit=10), timeout=2.5) or []
-                                for d in _quick_deals:
-                                    d_pos = int(d.get("position_id") or d.get("order") or 0)
-                                    d_tkt = int(d.get("ticket") or 0)
-                                    d_entry = str(d.get("entry") or "").upper().strip()
-                                    if _sig_tickets and (d_pos in _sig_tickets or d_tkt in _sig_tickets):
-                                        if d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0:
-                                            _has_deal_confirm = True
-                                            break
-                            except Exception:
-                                pass
-                        if _has_deal_confirm or _empty_cnt >= 2:
-                            _ready_to_close = True
+
+                # QAT'IY SHART: Agar MT5 da birorta ochiq pozitsiya bo'lsa (_sig_poss), HECH QACHON yopilmaydi!
+                if _query_ok and (not _exness_positions_open) and (len(_sig_poss) == 0) and positions and (int(signal.id) in self._seen_exness_open):
+                    _sig_tickets = getattr(self, "_exness_seen_tickets", {}).get(int(signal.id), set())
+                    _closed_sig_tickets = set()
+
+                    if _ex_b and _sig_tickets:
+                        try:
+                            _quick_deals = await asyncio.wait_for(_ex_b.history_deals(limit=15), timeout=2.5) or []
+                            for d in _quick_deals:
+                                d_pos = int(d.get("position_id") or d.get("order") or 0)
+                                d_tkt = int(d.get("ticket") or 0)
+                                d_entry = str(d.get("entry") or "").upper().strip()
+                                if d_pos in _sig_tickets or d_tkt in _sig_tickets:
+                                    if d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0:
+                                        match_t = d_pos if d_pos in _sig_tickets else d_tkt
+                                        _closed_sig_tickets.add(match_t)
+                        except Exception:
+                            pass
+
+                    # BARCHA ochilgan lotlar / ticketlar OUT deal orqali yopilganmi?
+                    # Agar 2 ta lot ochilgan bo'lsa, ikkala ticket ham OUT deal'da ko'ringan bo'lishi shart!
+                    _all_tickets_closed = bool(_sig_tickets and len(_closed_sig_tickets) >= len(_sig_tickets))
+
+                    if _all_tickets_closed and _empty_cnt >= 1:
+                        _ready_to_close = True
+                    elif _empty_cnt >= 4:
+                        # Deals bo'lmasa, kamida 4 ta ketma-ket bo'sh tick (8-10 soniya) kutish
+                        _ready_to_close = True
 
                 if _ready_to_close:
                     self._seen_exness_open.discard(int(signal.id))
@@ -951,9 +975,8 @@ class SignalTracker:
 
                         _ent_f = float(signal.entry or 0.0)
                         _sl_level = float(getattr(signal, "sl", 0.0) or 0.0)
-                        _target_tp = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or getattr(signal, "tp1", 0.0) or 0.0)
-                        from app.engine.sizing import pip_size as _PSZ_EX
-                        _pip_sz = float(_PSZ_EX(signal.symbol) or 0.1)
+                        _target_tp2 = float(getattr(signal, "tp2", 0.0) or getattr(signal, "tp3", 0.0) or 0.0)
+                        _buy = str(signal.direction).upper() == "BUY"
 
                         _pnl_diff = 0.0
                         _real_exit_px = float(last["close"])
@@ -968,23 +991,20 @@ class SignalTracker:
                         else:
                             # 2-yo'l: Deals kvitansiyasi bo'lmasa — real bozor narxi va darajalarni tekshirish
                             _cur_px = float(last["close"])
-                            _buy = str(signal.direction).upper() == "BUY"
                             _is_sl_side = (_cur_px <= _sl_level) if _buy else (_cur_px >= _sl_level)
                             _is_below_entry = (_cur_px < _ent_f) if _buy else (_cur_px > _ent_f)
                             _sl_diff = abs(_ent_f - _sl_level) if (_sl_level > 0 and _ent_f > 0) else 4.50
 
                             if _is_sl_side or _is_below_entry or (not lot1_was_notified):
-                                # Narx SL tomonida yoki kirishdan pastda yopilgan bo'lsa — bu 100% ZARAR!
                                 _pnl_diff = -round(_sl_diff * 2.0, 2)
                                 _real_exit_px = _sl_level if _sl_level > 0 else _cur_px
                             else:
-                                # Faqat narx haqiqatan ham TP tomonida va balans oshgan bo'lsagina foyda
-                                _is_tp_side = (_cur_px >= float(signal.tp1 or _target_tp)) if _buy else (_cur_px <= float(signal.tp1 or _target_tp))
+                                _is_tp_side = (_cur_px >= float(signal.tp1 or _target_tp2)) if _buy else (_cur_px <= float(signal.tp1 or _target_tp2))
                                 if _is_tp_side and _new_bal > _prev_bal:
-                                    _p1_d = abs(float(signal.tp1 or _target_tp) - _ent_f)
-                                    _p2_d = abs(_target_tp - _ent_f)
+                                    _p1_d = abs(float(signal.tp1 or _target_tp2) - _ent_f)
+                                    _p2_d = abs(_target_tp2 - _ent_f)
                                     _pnl_diff = round((_p1_d + _p2_d) * 1.0, 2)
-                                    _real_exit_px = _target_tp
+                                    _real_exit_px = _target_tp2
                                 else:
                                     _pnl_diff = -round(_sl_diff * 2.0, 2)
                                     _real_exit_px = _sl_level if _sl_level > 0 else _cur_px
@@ -1009,10 +1029,26 @@ class SignalTracker:
                         except Exception:
                             pass
 
-                        if _pnl_diff > 0.10:
+                        # v218: Natijani to'g'ri va halol klassifikatsiya qilish
+                        if lot1_was_notified:
+                            _is_tp2_reached = False
+                            if _target_tp2 > 0:
+                                _is_tp2_reached = (_real_exit_px >= _target_tp2 - 0.25) if _buy else (_real_exit_px <= _target_tp2 + 0.25)
+
+                            _lot2_profit = float(_out_deals[1].get("profit") or 0.0) if len(_out_deals) >= 2 else (_pnl_diff - 3.0)
+
+                            if _is_tp2_reached or _lot2_profit >= 1.50 or _pnl_diff >= 6.0:
+                                _is_win = True
+                                _res_str = "WIN"
+                                signal.status = SignalStatus.TP2_HIT.value
+                            else:
+                                _is_win = False
+                                _res_str = "BREAKEVEN"
+                                signal.status = SignalStatus.BREAKEVEN.value
+                        elif _pnl_diff > 0.10:
                             _is_win = True
                             _res_str = "WIN"
-                            signal.status = SignalStatus.TP2_HIT.value if lot1_was_notified else SignalStatus.TP1_HIT.value
+                            signal.status = SignalStatus.TP1_HIT.value
                         elif _pnl_diff < -0.10:
                             _is_win = False
                             _res_str = "LOSS"

@@ -326,6 +326,25 @@ def is_recap_message(text: str | None) -> bool:
     return bool(_RECAP_WORDS.search(str(text)))
 
 
+def is_tp_only_message(text: str | None) -> bool:
+    """v218: Faqat TP / Take Profit raqamlari (masalan 'TP 55-48-40', 'TP1: 3560').
+    Bu xabar alohida tashlanganda yangi signal ochilmaydi, chunki botning
+    o'z TP sozlamalari (Lot1 +30p, Lot2 +50p) mavjud.
+    """
+    if not text:
+        return False
+    t = str(text).strip()
+    if not t:
+        return False
+    # Agar BUY, SELL, LONG, SHORT kabi yo'nalish buyrug'i bo'lsa - bu TP-only emas!
+    has_dir = bool(re.search(r"\b(?:buy|sell|long|short|бай|сел|селл|покуп|прод|al|ol|sot)\b", t, re.I))
+    if has_dir:
+        return False
+    # Agar faqat TP / Take Profit haqida xabar bo'lsa
+    has_tp = bool(re.search(r"\b(?:tp\d*|tps|take\s*profit|тэйк\d*|тейк\d*|target\d*)\b", t, re.I))
+    return has_tp
+
+
 def is_profit_message(text: str | None) -> bool:
     """Kanal 'foyda / +70 pips / TP hit' deb yozgan natija posti (v132)."""
     raw = str(text or "")
@@ -483,7 +502,7 @@ def ref_from_text(raw: str | None) -> float | None:
 
 
 def snap_price(n: float | None, ref: float | None) -> float | None:
-    """28 + ref 4330 → 4328; 96 + 4290 → 4296."""
+    """28 + ref 4330 → 4328; 96 + 4290 → 4296; 70.5 + 3568 → 3570.5."""
     if n is None:
         return None
     try:
@@ -497,15 +516,27 @@ def snap_price(n: float | None, ref: float | None) -> float | None:
         return n
     if 0.4 * ref <= n <= 1.6 * ref:
         return n
-    sn = str(int(round(n))) if abs(n - round(n)) < 1e-6 else None
+
+    # Butun va kasr qismini ajratish (masalan n = 70.5 -> n_int = 70, frac = 0.5)
+    n_int = int(n)
+    frac = n - n_int
+    sn = str(n_int)
     sref = str(int(round(abs(ref))))
+
     if sn and 0 < len(sn) < len(sref):
         try:
-            cand = float(sref[: -len(sn)] + sn)
+            cand = float(sref[: -len(sn)] + sn) + frac
             if abs(cand - ref) / ref <= 0.05:
-                return cand
+                return round(cand, 4)
+            # Yuzlik o'tish chegarasi (masalan ref=3598, sn="02" -> 3602 yoki ref=3502, sn="98" -> 3498)
+            for delta in (-1, 1):
+                prefix_val = int(sref[: -len(sn)]) + delta
+                cand_adj = float(str(prefix_val) + sn) + frac
+                if abs(cand_adj - ref) / ref <= 0.05:
+                    return round(cand_adj, 4)
         except ValueError:
             pass
+
     if n < ref * 0.2:
         return None
     return n
@@ -758,6 +789,9 @@ def parse_signal(text: str | None) -> ParsedSignal | None:
         return None
     # v205: Haftalik/oylik natijalar hisoboti (recap) yangi signal EMAS!
     if is_recap_message(text):
+        return None
+    # v218: Faqat TP raqamlari bo'lgan xabarlar yangi signal EMAS!
+    if is_tp_only_message(text):
         return None
     # v142: Yopish yoki bekor qilish (LIMIT OTMEN) xabarlari yangi signal EMAS!
     if re.search(r"\b(?:limit\s*(?:otmen|otmena|bekor|cancel)|otmen\b|otmena\b|отмена\b|отмен\b)", str(text), re.I):
