@@ -280,7 +280,7 @@ async def _exness_deals_for_period(session: AsyncSession, start_utc: datetime, e
         if not br:
             return []
         import asyncio
-        all_deals = await asyncio.wait_for(br.history_deals(limit=500), timeout=5.0) or []
+        all_deals = await asyncio.wait_for(br.history_deals(limit=500), timeout=15.0) or []
         start_ts = start_utc.timestamp()
         end_ts = end_utc.timestamp()
 

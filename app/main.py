@@ -447,49 +447,43 @@ class Application:
                 await asyncio.sleep(self.settings.rest_poll_seconds)
 
         async def report_loop() -> None:
-            """Har kuni belgilangan vaqtda: kunlik (doim), dushanba haftalik,
-            1-chi oylik hisobotni yuboradi."""
+            """v226: Har kuni aynan 23:50 Toshkent vaqtida kunlik hisobotni yuborish."""
             last_day = None
             while True:
                 try:
-                    now = datetime.now(timezone.utc)
-                    day_key = now.date()
-                    if last_day != day_key and now.hour == self.settings.report_time_utc:
-                        from app.services.reports import build_report
-                        # v92: hisobotda PAPER HISOB 3 ga bo'linib ko'rinishi
-                        # uchun admin hisobi ham uzatiladi (KANAL / BOT O'ZI / JAMI).
+                    from app.services.reports import LOCAL_TZ, build_report
+                    now_uz = datetime.now(LOCAL_TZ)
+                    day_key = now_uz.date()
+
+                    # Har kuni aynan 23:50 da kunlik hisobotni avtomatik yuborish
+                    if last_day != day_key and now_uz.hour == 23 and now_uz.minute >= 50:
                         _uid = None
                         try:
                             _ids = list(self.settings.admin_id_list or [])
                             _uid = int(_ids[0]) if _ids else None
                         except Exception:  # noqa: BLE001
                             _uid = None
-                        # v109 (TALAB): ixcham hisobot + "To'liq hisobot" tugmasi
                         from app.bot.keyboards import report_summary_inline as _RSI
-                        # v114 (TUZATISH): hisobot yarim tunda YANGI bo'sh davrni
-                        # emas, TUGAGAN davrni yig'adi; tugmalar shu davrga
-                        # mahkamlanadi (qayta qurilganda ham bo'sh chiqmaydi).
-                        from app.services.reports import completed_period_targets
-                        _tg = completed_period_targets(now)
+
                         async with async_session_factory() as session:
                             daily = await build_report(session, "daily", user_id=_uid,
-                                                       target_date=_tg["daily"])
+                                                       target_date=day_key)
                             await self.notifier.send_report(
-                                daily, kb=_RSI(f"date:{_tg['daily'].isoformat()}"))
-                            if now.weekday() == 6:  # yakshanba
+                                daily, kb=_RSI(f"date:{day_key.isoformat()}"))
+                            if now_uz.weekday() == 6:  # yakshanba
                                 weekly = await build_report(session, "weekly", user_id=_uid,
-                                                            target_date=_tg["weekly"])
+                                                            target_date=day_key)
                                 await self.notifier.send_report(
-                                    weekly, kb=_RSI(f"wdate:{_tg['weekly'].isoformat()}"))
-                            if now.day == 1:
+                                    weekly, kb=_RSI(f"wdate:{day_key.isoformat()}"))
+                            if now_uz.day == 1:
                                 monthly = await build_report(session, "monthly", user_id=_uid,
-                                                             target_date=_tg["monthly"])
+                                                             target_date=day_key)
                                 await self.notifier.send_report(
-                                    monthly, kb=_RSI(f"mdate:{_tg['monthly'].isoformat()}"))
+                                    monthly, kb=_RSI(f"mdate:{day_key.isoformat()}"))
                         last_day = day_key
                 except Exception as exc:  # noqa: BLE001
                     logger.exception("Hisobot xatosi: %s", exc)
-                await asyncio.sleep(600)  # 10 daqiqada tekshirish
+                await asyncio.sleep(30)  # 30 soniyada tekshirish (23:50 ga aniq tushishi uchun)
 
         async def study_loop() -> None:
             """Har 6 soatda internetdan (DDG/Yandex/YouTube RSS) treyding darsi."""

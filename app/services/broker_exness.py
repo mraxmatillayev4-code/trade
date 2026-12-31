@@ -418,81 +418,81 @@ class ExnessDirectBridge:
                 if d_obj:
                     deals = list(d_obj.values() if isinstance(d_obj, dict) else d_obj)
 
-                # Position ID lar bo'yicha kirish (IN) deal larini xaritalash.
-                # MT5 da pozitsiyani yopishda (OUT) deal tipi teskari bo'ladi:
-                # BUY pozitsiyani yopish uchun MT5 SELL deal (entry=OUT) bajaradi!
-                # Shuning uchun OUT deal SELL bo'lsa, foydalanuvchining asl pozitsiyasi BUY bo'lgan!
-                in_deals: dict[int, Any] = {}
-                for d in deals or []:
-                    pos_id = int(getattr(d, "position_id", 0) or (d.get("position_id", 0) if isinstance(d, dict) else 0) or 0)
-                    entry = getattr(d, "entry", None) if not isinstance(d, dict) else d.get("entry")
-                    entry_str = str(entry or "").upper().strip()
-                    sym = str(getattr(d, "symbol", "") if not isinstance(d, dict) else d.get("symbol", "") or "").strip()
-                    prof = float(getattr(d, "profit", 0.0) if not isinstance(d, dict) else d.get("profit", 0.0) or 0.0)
-                    if pos_id > 0 and sym:
-                        if entry_str in ("0", "IN", "ENTRY_IN") or (not entry_str and prof == 0.0):
-                            in_deals[pos_id] = d
+            # Position ID lar bo'yicha kirish (IN) deal larini xaritalash.
+            # MT5 da pozitsiyani yopishda (OUT) deal tipi teskari bo'ladi:
+            # BUY pozitsiyani yopish uchun MT5 SELL deal (entry=OUT) bajaradi!
+            # Shuning uchun OUT deal SELL bo'lsa, foydalanuvchining asl pozitsiyasi BUY bo'lgan!
+            in_deals: dict[int, Any] = {}
+            for d in deals or []:
+                pos_id = int(getattr(d, "position_id", 0) or (d.get("position_id", 0) if isinstance(d, dict) else 0) or 0)
+                entry = getattr(d, "entry", None) if not isinstance(d, dict) else d.get("entry")
+                entry_str = str(entry or "").upper().strip()
+                sym = str(getattr(d, "symbol", "") if not isinstance(d, dict) else d.get("symbol", "") or "").strip()
+                prof = float(getattr(d, "profit", 0.0) if not isinstance(d, dict) else d.get("profit", 0.0) or 0.0)
+                if pos_id > 0 and sym:
+                    if entry_str in ("0", "IN", "ENTRY_IN") or (not entry_str and prof == 0.0):
+                        in_deals[pos_id] = d
 
-                for d in deals or []:
-                    _get = (lambda o, k, df=None: o.get(k, df) if isinstance(o, dict) else getattr(o, k, df))
-                    ticket = int(_get(d, "ticket", 0) or _get(d, "deal", 0) or _get(d, "id", 0) or _get(d, "deal_id", 0) or 0)
-                    pos_id = int(_get(d, "position_id", 0) or 0)
-                    
-                    symbol = str(_get(d, "symbol", "") or "").strip()
-                    profit = float(_get(d, "profit", 0.0) or _get(d, "amount", 0.0) or 0.0)
-                    comment = str(_get(d, "comment", "") or "").strip()
-                    entry = _get(d, "entry", None)
-                    entry_str = str(entry or "").upper().strip()
-                    is_out_deal = (entry_str in ("1", "OUT", "ENTRY_OUT")) or (profit != 0.0)
+            for d in deals or []:
+                _get = (lambda o, k, df=None: o.get(k, df) if isinstance(o, dict) else getattr(o, k, df))
+                ticket = int(_get(d, "ticket", 0) or _get(d, "deal", 0) or _get(d, "id", 0) or _get(d, "deal_id", 0) or 0)
+                pos_id = int(_get(d, "position_id", 0) or 0)
+                
+                symbol = str(_get(d, "symbol", "") or "").strip()
+                profit = float(_get(d, "profit", 0.0) or _get(d, "amount", 0.0) or 0.0)
+                comment = str(_get(d, "comment", "") or "").strip()
+                entry = _get(d, "entry", None)
+                entry_str = str(entry or "").upper().strip()
+                is_out_deal = (entry_str in ("1", "OUT", "ENTRY_OUT")) or (profit != 0.0)
 
-                    d_act = str(_get(d, "action") or _get(d, "type") or _get(d, "deal_type") or "").upper().strip()
+                d_act = str(_get(d, "action") or _get(d, "type") or _get(d, "deal_type") or "").upper().strip()
 
-                    # Type aniqlash: BUY, SELL yoki BALANCE (symbol bo'lmasa qat'iy BALANCE)
-                    if not symbol:
-                        type_str = "BALANCE"
-                    else:
-                        # Savdo bitimi (TRADE):
-                        # MT5 qoidasi: BUY pozitsiyani yopish uchun MT5 SELL (OUT) deal bajaradi!
-                        # Shuning uchun OUT deal action='SELL' bo'lsa, asl pozitsiya BUY bo'lgan!
-                        if is_out_deal:
-                            if d_act in ("SELL", "1"):
-                                type_str = "BUY"
-                            elif d_act in ("BUY", "0"):
-                                type_str = "SELL"
-                            elif pos_id in in_deals:
-                                in_act = str(_get(in_deals[pos_id], "action") or _get(in_deals[pos_id], "type") or "").upper()
-                                type_str = "BUY" if ("BUY" in in_act or in_act == "0") else "SELL"
-                            else:
-                                type_str = "BUY"
+                # Type aniqlash: BUY, SELL yoki BALANCE (symbol bo'lmasa qat'iy BALANCE)
+                if not symbol:
+                    type_str = "BALANCE"
+                else:
+                    # Savdo bitimi (TRADE):
+                    # MT5 qoidasi: BUY pozitsiyani yopish uchun MT5 SELL (OUT) deal bajaradi!
+                    # Shuning uchun OUT deal action='SELL' bo'lsa, asl pozitsiya BUY bo'lgan!
+                    if is_out_deal:
+                        if d_act in ("SELL", "1"):
+                            type_str = "BUY"
+                        elif d_act in ("BUY", "0"):
+                            type_str = "SELL"
+                        elif pos_id in in_deals:
+                            in_act = str(_get(in_deals[pos_id], "action") or _get(in_deals[pos_id], "type") or "").upper()
+                            type_str = "BUY" if ("BUY" in in_act or in_act == "0") else "SELL"
                         else:
-                            type_str = "BUY" if ("BUY" in d_act or d_act == "0") else "SELL"
+                            type_str = "BUY"
+                    else:
+                        type_str = "BUY" if ("BUY" in d_act or d_act == "0") else "SELL"
 
-                    d_time = _get(d, "time", 0) or _get(d, "time_msc", 0) or _get(d, "timestamp", 0) or 0
-                    if d_time > 1e11:
-                        d_time = d_time / 1000.0
+                d_time = _get(d, "time", 0) or _get(d, "time_msc", 0) or _get(d, "timestamp", 0) or 0
+                if d_time > 1e11:
+                    d_time = d_time / 1000.0
 
-                    open_px = float(_get(d, "price_position", 0.0) or 0.0)
-                    if open_px <= 0 and pos_id in in_deals:
-                        open_px = float(_get(in_deals[pos_id], "price", 0.0) or 0.0)
-                    deal_px = float(_get(d, "price", 0.0) or 0.0)
+                open_px = float(_get(d, "price_position", 0.0) or 0.0)
+                if open_px <= 0 and pos_id in in_deals:
+                    open_px = float(_get(in_deals[pos_id], "price", 0.0) or 0.0)
+                deal_px = float(_get(d, "price", 0.0) or 0.0)
 
-                    res_deals.append({
-                        "ticket": ticket,
-                        "order": int(_get(d, "order", 0) or 0),
-                        "position_id": pos_id,
-                        "symbol": symbol,
-                        "type": type_str,
-                        "lot": float(_get(d, "volume", 0.0) or _get(d, "lot", 0.0) or 0.0),
-                        "price": deal_px,
-                        "open_price": open_px if open_px > 0 else deal_px,
-                        "close_price": deal_px if is_out_deal else 0.0,
-                        "profit": profit,
-                        "commission": float(_get(d, "commission", 0.0) or 0.0),
-                        "swap": float(_get(d, "swap", 0.0) or 0.0),
-                        "time": d_time,
-                        "comment": comment,
-                        "entry": entry_str or entry,
-                    })
+                res_deals.append({
+                    "ticket": ticket,
+                    "order": int(_get(d, "order", 0) or 0),
+                    "position_id": pos_id,
+                    "symbol": symbol,
+                    "type": type_str,
+                    "lot": float(_get(d, "volume", 0.0) or _get(d, "lot", 0.0) or 0.0),
+                    "price": deal_px,
+                    "open_price": open_px if open_px > 0 else deal_px,
+                    "close_price": deal_px if is_out_deal else 0.0,
+                    "profit": profit,
+                    "commission": float(_get(d, "commission", 0.0) or 0.0),
+                    "swap": float(_get(d, "swap", 0.0) or 0.0),
+                    "time": d_time,
+                    "comment": comment,
+                    "entry": entry_str or entry,
+                })
             if res_deals:
                 res_deals = sorted(res_deals, key=lambda x: x.get("time") or 0, reverse=True)
                 return res_deals[:limit]
