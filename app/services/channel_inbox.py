@@ -2556,93 +2556,17 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                     signal.entry_note or "")
         return "ok"
 
-    # v224/v231: HAQIQIY EXNESS MT5 IJROSI (dublyajsiz, sozlamalardagi lotlar soni bo'yicha)
-    from app.services import broker as _brk_direct
-    from app.services.broker_exness_exec import _fresh_bridge
-    _bcfg_direct = await _brk_direct.load_cfg(session)
-    _is_ex_direct = _brk_direct.is_ready(_bcfg_direct) and _brk_direct.is_exness(_bcfg_direct)
-
-    if _is_ex_direct:
-        _bridge = _fresh_bridge(_bcfg_direct)
-        _conn_ok = False
-        if _bridge:
-            for _c_try in range(3):
-                if await _bridge.ensure_connected():
-                    _conn_ok = True
-                    break
-                await asyncio.sleep(1.0)
-
-        if _conn_ok and _bridge:
-            _sym_actual = _bridge.resolve_symbol(symbol)
-            _side_str = str(direction.value).upper()
-            _sl_f = float(signal.sl or 0.0)
-            _tp1_f = float(signal.tp1 or 0.0)
-            _tp2_f = float(signal.tp2 or signal.tp3 or 0.0)
-
-            from app.services import lot_settings as _LS_d
-            _parts_d = await _LS_d.get_parts_config(session, None)
-            _p1_c = max(1, int(_parts_d.get("p1_count", 1) or 1))
-            _p2_c = max(1, int(_parts_d.get("p2_count", 1) or 1))
-            _p1_l = max(0.01, float(_parts_d.get("p1_lot", 0.01) or 0.01))
-            _p2_l = max(0.01, float(_parts_d.get("p2_lot", 0.01) or 0.01))
-
-            _opened_tickets: list[int] = []
-            _open_prices: list[float] = []
-
-            # 1. Lot 1 ochish (_p1_c ta lot)
-            for _i in range(_p1_c):
-                res1 = await _bridge.open_market(_sym_actual, _side_str, _p1_l, sl=_sl_f, tp=_tp1_f, comment="SINO Lot1")
-                if res1.get("ok"):
-                    _t = int(res1.get("ticket") or 0)
-                    if _t > 0:
-                        _opened_tickets.append(_t)
-                    _p = float(res1.get("price") or 0.0)
-                    if _p > 0:
-                        _open_prices.append(_p)
-
-            # 2. Lot 2 ochish (_p2_c ta lot)
-            for _i in range(_p2_c):
-                res2 = await _bridge.open_market(_sym_actual, _side_str, _p2_l, sl=_sl_f, tp=_tp2_f, comment="SINO Lot2")
-                if res2.get("ok"):
-                    _t = int(res2.get("ticket") or 0)
-                    if _t > 0:
-                        _opened_tickets.append(_t)
-                    _p = float(res2.get("price") or 0.0)
-                    if _p > 0:
-                        _open_prices.append(_p)
-
-            if _opened_tickets:
-                # MT5 da bitimlar haqiqatan ochildi!
-                _open_px = _open_prices[0] if _open_prices else float(signal.entry or 0.0)
-                signal.entry = _open_px
-                signal.is_active = True
-                await session.commit()
-
-                # Tracker ga aynan shu signalning MT5 ticketlarini biriktirish (kechikish va aralashishni yo'qotadi)
-                if _tracker is not None:
-                    if not hasattr(_tracker, "_exness_seen_tickets"):
-                        _tracker._exness_seen_tickets = {}
-                    _tracker._exness_seen_tickets.setdefault(int(signal.id), set()).update(_opened_tickets)
-
-                # Paper positions yaratish (faqat MT5 ga bog'liq kuzatuv uchun — broker navbatiga qayta tushmasligi uchun skip_broker_queue=True!)
-                if _paper is not None:
-                    try:
-                        db_ids = await crud.get_all_active_users(session)
-                        user_ids = _recipient_ids(settings, db_ids)
-                        await _paper.open_for_signal(session, signal, user_ids, skip_broker_queue=True)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("[CH] direct paper open: %s", exc)
-
-                logger.info("[CH] MT5 da %d ta lot ochildi (tickets: %s). Rasmiy signal kartasi yuborilmoqda.",
-                            len(_opened_tickets), _opened_tickets)
-
-                # v232: Rasmiy signal kartasini barcha interaktiv tugmalari bilan yuborish (1-rasmdagi kabi!)
-                await _notify(signal)
-                return "ok"
-
-        # v232: To'g'ridan-to'g'ri ochish ulanishi vaqtinchalik bo'lsa — signalni rad etmaymiz!
-        # Zaxira broker navbatiga qo'yiladi va fon tsikli (broker_exness_exec) ulanishi bilan ochadi.
-        logger.warning("[CH] Direct MT5 ulanish kechikdi, buyurtma zaxira broker navbatiga yo'naltirildi.")
+    # v233: NOLDAN QAYTA YOZILGAN YAGONA VA BOG'LIQ EXNESS SAVDO TIZIMI
+    # Dublikatsiz (4 ta lot ochilmaydi), qat'iy 2 ta lot (Lot 1 TP1, Lot 2 TP2),
+    # MT5 ticketlari darhol ro'yxatga olinib, jonli kuzatuv, BE va kvitansiyaga ulanadi.
+    from app.services.exness_trader import ExnessTrader
+    if await ExnessTrader.is_exness_active(session):
+        exec_res = await ExnessTrader.execute_signal(session, signal, notifier=_notify)
+        if exec_res.get("ok"):
+            logger.info("[CH] ExnessTrader signalni to'liq qabul qildi (#%s, tickets=%s)",
+                        signal.id, exec_res.get("tickets"))
+            return "ok"
+        logger.warning("[CH] ExnessTrader ijro qila olmadi: %s", exec_res.get("reason"))
 
     if _paper is not None:
         try:

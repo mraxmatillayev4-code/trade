@@ -558,50 +558,48 @@ class ExnessDirectBridge:
         order_type = 0 if is_buy else 1  # ORDER_BUY=0, ORDER_SELL=1
         outcome = None
 
-        # 1-yo'l: Exness uchun moslashuvchan filling rejimlari bilan sinash (IOC -> RETURN -> FOK)
-        # Exness da Market Execution hisoblarda birinchi o'rinda FILLING_IOC (1) qabul qilinadi
-        for filling_mode in (1, 2, 0):  # FILLING_IOC=1, FILLING_RETURN=2, FILLING_FOK=0
-            try:
-                ack = await asyncio.wait_for(
-                    self.client.trade(
-                        order_type, actual_sym, lot_val, price=current_px,
-                        sl=sl_val, tp=tp_val, comment=comm,
-                        exec_mode=3, filling_ea=filling_mode, deviation=50,  # EXEC_MARKET=3
-                    ),
-                    timeout=7.0,
+        # 1-yo'l: Standart client.buy / client.sell (mt5direct optimallashtirilgan tezkor usuli, ~0.2s)
+        try:
+            if is_buy:
+                outcome = await asyncio.wait_for(
+                    self.client.buy(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
+                    timeout=4.0,
                 )
-                if ack and getattr(ack, "retcode", -1) == 0:
-                    try:
-                        outcome = await asyncio.wait_for(self.client.wait_trade_result(timeout=6.0), timeout=6.0)
-                    except Exception:
-                        outcome = None
-                    if outcome is not None:
-                        break
-                elif ack and getattr(ack, "retcode", -1) in SUCCESS_RETCODES:
-                    outcome = ack
-                    break
-                elif ack and getattr(ack, "retcode", -1) not in (10030, 10016, -1):
-                    # No money, market closed kabi qat'iy rad javoblari
-                    outcome = ack
-                    break
-            except Exception as exc:
-                logger.debug("[EXNESS] filling=%s trade xatosi: %s", filling_mode, exc)
+            else:
+                outcome = await asyncio.wait_for(
+                    self.client.sell(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
+                    timeout=4.0,
+                )
+        except Exception as exc:
+            logger.debug("[EXNESS] client.buy/sell 1-usul: %s", exc)
 
-        # 2-yo'l: Standart client.buy / client.sell fallback (agar yuqorisi javobsiz qolgan bo'lsa)
+        # 2-yo'l: Exness uchun moslashuvchan filling rejimlari bilan sinash (IOC -> RETURN -> FOK)
         if outcome is None:
-            try:
-                if is_buy:
-                    outcome = await asyncio.wait_for(
-                        self.client.buy(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
-                        timeout=8.0,
+            for filling_mode in (1, 2, 0):  # FILLING_IOC=1, FILLING_RETURN=2, FILLING_FOK=0
+                try:
+                    ack = await asyncio.wait_for(
+                        self.client.trade(
+                            order_type, actual_sym, lot_val, price=current_px,
+                            sl=sl_val, tp=tp_val, comment=comm,
+                            exec_mode=3, filling_ea=filling_mode, deviation=50,  # EXEC_MARKET=3
+                        ),
+                        timeout=4.0,
                     )
-                else:
-                    outcome = await asyncio.wait_for(
-                        self.client.sell(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
-                        timeout=8.0,
-                    )
-            except Exception as exc:
-                logger.debug("[EXNESS] client.buy/sell fallback: %s", exc)
+                    if ack and getattr(ack, "retcode", -1) == 0:
+                        try:
+                            outcome = await asyncio.wait_for(self.client.wait_trade_result(timeout=4.0), timeout=4.0)
+                        except Exception:
+                            outcome = None
+                        if outcome is not None:
+                            break
+                    elif ack and getattr(ack, "retcode", -1) in SUCCESS_RETCODES:
+                        outcome = ack
+                        break
+                    elif ack and getattr(ack, "retcode", -1) not in (10030, 10016, -1):
+                        outcome = ack
+                        break
+                except Exception as exc:
+                    logger.debug("[EXNESS] filling=%s trade xatosi: %s", filling_mode, exc)
 
         # 3-yo'l: Exness Market Execution (SYMBOL_TRADE_EXECUTION_MARKET) hisoblarida
         # SL/TP buyurtma ochishda emas, ochilgandan keyin modify qilinishi shart!

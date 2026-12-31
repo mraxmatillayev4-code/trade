@@ -260,6 +260,10 @@ class PaperEngine:
         cfg = await brk.load_cfg(session)
         if not brk.is_ready(cfg):
             return
+        if brk.is_exness(cfg):
+            # v233: Exness bitimlari to'g'ridan-to'g'ri ExnessTrader orqali ochiladi va kuzatiladi.
+            # Broker navbatiga OPEN qayta tushib 4 ta lot ochilishini 100% qat'iy bloklaymiz!
+            return
         owner = brk.owner_id(cfg)
         if not owner and user_ids:
             owner = int(user_ids[0])

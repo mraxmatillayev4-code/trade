@@ -537,9 +537,21 @@ async def explain(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("sig:be:"))
 async def cb_move_breakeven(cb: CallbackQuery) -> None:
-    """🛡 Bezubitok — Stop Lossni kirish narxiga surish."""
+    """🛡 Bezubitok — Stop Lossni kirish narxiga surish (Exness MT5 + Baza)."""
     sid = int(cb.data.split(":")[-1])
     async with async_session_factory() as session:
+        from app.services.exness_trader import ExnessTrader
+        if await ExnessTrader.is_exness_active(session):
+            ex_res = await ExnessTrader.manual_be(session, sid)
+            if ex_res.get("ok"):
+                new_sl = float(ex_res.get("sl") or 0.0)
+                await cb.answer(
+                    f"🛡 Stop Loss kirish narxiga ({new_sl:,.2f}) surildi!\n"
+                    f"Exness MT5 da bitim endi 100% zararsiz (Bezubitok)!",
+                    show_alert=True,
+                )
+                return
+
         sig = await crud.get_signal_by_id(session, sid)
         if not sig or not sig.is_active or not sig.entry:
             await cb.answer("Signal topilmadi yoki faol emas.", show_alert=True)
@@ -564,22 +576,25 @@ async def cb_move_breakeven(cb: CallbackQuery) -> None:
 
         await session.commit()
 
-        # Agar broker ulangan bo'lsa, MT5 ga ham SL yangilash so'rovi yuboramiz
-        try:
-            from app.services.broker import modify_position_sl
-            for p in positions:
-                if getattr(p, "broker_ticket", None):
-                    await modify_position_sl(p.broker_ticket, new_sl)
-        except Exception:
-            pass
-
     await cb.answer(f"🛡 Stop Loss kirish narxiga ({new_sl:,.2f}) surildi!\nPozitsiya endi 100% zararsiz (Bezubitok)!", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("sig:part50:"))
 async def cb_partial_close_50(cb: CallbackQuery) -> None:
-    """💰 50% Yopish — ochiq lotlarning yarmini joriy narxda yopish."""
+    """💰 50% Yopish — Lot 1 ni MT5 da yopish va Lot 2 ni Bezubitok (BE) ga o'tkazish."""
     sid = int(cb.data.split(":")[-1])
+    async with async_session_factory() as session:
+        from app.services.exness_trader import ExnessTrader
+        if await ExnessTrader.is_exness_active(session):
+            ex_res = await ExnessTrader.manual_close_lot1(session, sid)
+            if ex_res.get("ok"):
+                await cb.answer(
+                    "💰 Lot 1 MT5 da muvaffaqiyatli yopildi!\n"
+                    "Foyda hisobga qulflanildi, Lot 2 Stop Lossi kirish narxiga surildi (Bezubitok)!",
+                    show_alert=True,
+                )
+                return
+
     uid = cb.from_user.id if cb.from_user else 0
     from app.paper_trading.engine import PaperEngine
     from app.database.models.paper import PaperPosition
@@ -611,8 +626,16 @@ async def cb_partial_close_50(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("sig:close:"))
 async def cb_close_trade(cb: CallbackQuery) -> None:
-    """❌ Bitimni to'liq yopish."""
+    """❌ Bitimni to'liq yopish (Exness MT5 + Paper)."""
     sid = int(cb.data.split(":")[-1])
+    async with async_session_factory() as session:
+        from app.services.exness_trader import ExnessTrader
+        if await ExnessTrader.is_exness_active(session):
+            ex_res = await ExnessTrader.manual_close_all(session, sid)
+            if ex_res.get("ok"):
+                await cb.answer("❌ Bitim Exness MT5 da to'liq yopildi!", show_alert=True)
+                return
+
     uid = cb.from_user.id if cb.from_user else 0
     from app.paper_trading.engine import PaperEngine
 
@@ -630,10 +653,17 @@ async def cb_close_trade(cb: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("sig:live:"))
 async def cb_live_status(cb: CallbackQuery) -> None:
-    """📊 Jonli holat — joriy narx, masofa va suzuvchi PnL."""
+    """📊 Jonli holat — joriy narx, masofa va suzuvchi PnL (Exness MT5)."""
     sid = int(cb.data.split(":")[-1])
-    from app.services.channel_inbox import _last_px
     async with async_session_factory() as session:
+        from app.services.exness_trader import ExnessTrader
+        if await ExnessTrader.is_exness_active(session):
+            ex_res = await ExnessTrader.get_live_status(session, sid)
+            if ex_res.get("ok"):
+                await cb.answer(ex_res.get("text") or "Jonli holat olinmadi", show_alert=True)
+                return
+
+        from app.services.channel_inbox import _last_px
         sig = await crud.get_signal_by_id(session, sid)
         if not sig:
             await cb.answer("Signal topilmadi.", show_alert=True)

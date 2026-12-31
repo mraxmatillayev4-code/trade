@@ -214,6 +214,13 @@ async def cycle_once(session) -> int:
     if bridge is None:
         return 0
 
+    # v233: Noldan yozilgan ExnessTrader jonli MT5 kuzatuv va Breakeven (BE) sikli
+    try:
+        from app.services.exness_trader import ExnessTrader
+        await ExnessTrader.track_cycle(session, bridge)
+    except Exception as _et_err:
+        logger.debug("[EXNESS-EXEC] ExnessTrader track_cycle xatosi: %s", _et_err)
+
     out = await brk._load_out(session)
     items = brk.pending_items(out)
     if not items:
@@ -236,6 +243,14 @@ async def cycle_once(session) -> int:
             continue
 
         if act == "OPEN":
+            # v233: Agar signal ExnessTrader tomonidan ochilgan bo'lsa, navbatdagi buyruq bekor qilinadi (dublikat 4 lot bo'lmaydi)
+            sig_id = int(it.get("signal_id") or 0)
+            from app.services.exness_trader import _PROCESSED_SIGNALS
+            if sig_id and sig_id in _PROCESSED_SIGNALS:
+                logger.info("[EXNESS-EXEC] OPEN #%s rad: Signal #%s ExnessTrader orqali allaqachon ochilgan", it["id"], sig_id)
+                results.append({"id": it["id"], "ok": True, "ticket": 0, "price": 0.0})
+                continue
+
             res = await bridge.open_market(
                 str(it.get("symbol") or "XAUUSD"),
                 str(it.get("side") or "BUY"),
