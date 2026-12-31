@@ -746,8 +746,11 @@ class SignalTracker:
                 # ("2/2 BITIM YUTDI" holati ochiq qolardi). Sabab yozib turiladi
                 # (keyingi auditda shu log ko'rinadi).
                 try:
-                    if getattr(signal, "_zombie_logged", False) is not True:
-                        setattr(signal, "_zombie_logged", True)
+                    import time as _zt
+                    _zmap = globals().setdefault("_ZOMBIE_TS", {})
+                    _zk = getattr(signal, "id", 0)
+                    if _zt.time() - _zmap.get(_zk, 0.0) > 600:
+                        _zmap[_zk] = _zt.time()
                         logger.warning(
                             "[TRACKER] #%s ZOMBI-holat: faol signal, pozitsiya YO'Q "
                             "(status=%s entry_status=%s mode=%s r=%s) — kuzatuv "

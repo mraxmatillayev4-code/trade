@@ -23,7 +23,7 @@ CACHE_TTL = 3600.0  # 1 soat
 async def get_high_impact_news() -> list[dict]:
     """Haftalik yuqori ta'sirli (High Impact) USD yangiliklari ro'yxati."""
     now_ts = time.time()
-    if _NEWS_CACHE["events"] and (now_ts - _NEWS_CACHE["ts"]) < CACHE_TTL:
+    if (now_ts - _NEWS_CACHE["ts"]) < CACHE_TTL and _NEWS_CACHE["ts"] > 0:
         return _NEWS_CACHE["events"]
 
     url = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
@@ -53,6 +53,7 @@ async def get_high_impact_news() -> list[dict]:
             logger.info("[NEWS-FILTER] ForexFactory dan %s ta USD High-Impact yangilik olindi", len(high_usd))
             return high_usd
     except Exception as exc:  # noqa: BLE001
+        _NEWS_CACHE["ts"] = now_ts  # v5: xatoda ham TTL kutamiz (429 ni takrorlamaslik)
         logger.warning("[NEWS-FILTER] Yangiliklar kalendarini yuklash xatosi: %s", exc)
         return _NEWS_CACHE.get("events") or []
 

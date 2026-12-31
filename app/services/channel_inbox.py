@@ -11,7 +11,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings, get_settings
@@ -2287,6 +2287,7 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
     logger.info("[CH] v109 darajalar: entry=%.2f sl=%.2f tps=%s (oxirgi=%.2f, %s)",
                 levels_entry, levels_sl, tps109, last_tp109, _tps_src95)
 
+    _is_bare115 = False  # v5: xato tuzatildi (ilgari aniqlanmagan edi)
     # ---- v65: TAKRORIY signal himoyasi (kanal bir setupni bir necha marta tashlaydi) ----
     try:
         twin = await _recent_twin(
@@ -2565,6 +2566,10 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
         if exec_res.get("ok"):
             logger.info("[CH] ExnessTrader signalni to'liq qabul qildi (#%s, tickets=%s)",
                         signal.id, exec_res.get("tickets"))
+            try:
+                await _notify(signal)  # v5: ochilish kartochkasi (ilgari chiqmasdi)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[CH] kartochka: %s", exc)
             return "ok"
         logger.warning("[CH] ExnessTrader ijro qila olmadi: %s", exec_res.get("reason"))
         await ExnessTrader.mark_failed(session, signal, exec_res.get("reason") or "xato")

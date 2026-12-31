@@ -49,6 +49,7 @@ class SignalStatus(str, enum.Enum):
     SL_HIT = "SL_HIT"
     EXPIRED = "EXPIRED"
     CANCELLED = "CANCELLED"
+    BREAKEVEN = "BREAKEVEN"  # v5: zararsiz yopilgan signal
 
     @property
     def is_final(self) -> bool:

@@ -224,7 +224,14 @@ class TradeEngine:
         async with self._lock:
             positions = await self.broker.positions()
             if positions is None:
-                return  # broker bilan aloqa yo'q — hech narsa o'zgartirmaymiz
+                # v5: pozitsiya o'qilmadi — lekin yopilgan lotlarni tarixdan baribir aniqlaymiz
+                # (ilgari shu holatda engine butunlay to'xtardi: TP, BE, kvitansiya yo'q edi).
+                for trade in self.store.open_trades():
+                    try:
+                        await self._process(trade["signal_id"], None)
+                    except Exception as exc:
+                        log.exception("signal #%s tick xatosi (pozitsiyasiz): %s", trade["signal_id"], exc)
+                return
             for trade in self.store.open_trades():
                 try:
                     await self._process(trade["signal_id"], positions)
@@ -254,7 +261,9 @@ class TradeEngine:
             trade = self.store.get_trade(sid)
 
         # B. BE: TP2 guruhi lotlarining SL ini kirish narxiga surish / tasdiqlash
-        if trade["state"] == TradeState.TP1_HIT.value:
+        if positions is None:
+            pass  # BE/tasdiqlash faqat pozitsiya ma'lum bo'lganda
+        elif trade["state"] == TradeState.TP1_HIT.value:
             await self._apply_be(trade, g2_open, positions)
         elif trade["state"] == TradeState.BE_SET.value:
             await self._verify_be(trade, g2_open, positions)
@@ -273,15 +282,17 @@ class TradeEngine:
         for leg in self.store.get_legs(sid):
             state, n = leg["state"], leg["leg"]
             if state == LegState.OPEN.value:
-                if leg["ticket"] in positions:
+                if positions is not None and leg["ticket"] in positions:
                     if leg["missing_ticks"]:
                         self.store.update_leg(sid, n, missing_ticks=0)
                     continue
                 # Pozitsiya ko'rinmayapti: avval tarixda yopilish bormi, shuni tekshiramiz.
                 info = await self.broker.closed_info(leg["ticket"])
                 if info is not None:
-                    self._store_closed(sid, n, info)
+                    await self._store_closed_notify(sid, n, info)
                     continue
+                if positions is None:
+                    continue  # pozitsiya ham, tarix ham noma'lum — hech narsa o'zgarmaydi
                 # Tarix hali yo'q: qisqa uzilish bo'lishi mumkin — grace davrida kutamiz
                 missing = leg["missing_ticks"] + 1
                 if missing < self.cfg.missing_grace_ticks:
@@ -297,7 +308,22 @@ class TradeEngine:
                     self.store.update_leg(sid, n, state=LegState.OPEN.value, ticket=found.ticket,
                                           open_price=found.price_open, missing_ticks=0)
                 elif isinstance(found, ClosedInfo):
-                    self._store_closed(sid, n, found)
+                    await self._store_closed_notify(sid, n, found)
+
+    async def _store_closed_notify(self, sid: int, leg: int, info: ClosedInfo) -> None:
+        """v5: lot yopilishi — darhol MT5 kvitansiyasi (foyda, pip, sabab, ticket)."""
+        self._store_closed(sid, leg, info)
+        trade = self.store.get_trade(sid)
+        l = next((x for x in self.store.get_legs(sid) if x["leg"] == leg), None)
+        icon = "✅" if info.reason == "TP" else ("🛑" if info.reason == "SL" else "ℹ️")
+        try:
+            pips = self._pips_of(trade, l) if l else 0.0
+        except Exception:  # noqa: BLE001
+            pips = 0.0
+        ticket = l["ticket"] if l else "-"
+        await self._say(f"{icon} Signal #{sid} · Lot {leg} {info.reason} da yopildi\n"
+                        f"Foyda: {info.profit:+.2f}$ | {pips:+.1f} pip | chiqish {info.exit_price}\n"
+                        f"MT5 ticket #{ticket} (MT5 tarixi)")
 
     def _store_closed(self, sid: int, leg: int, info: ClosedInfo) -> None:
         self.store.update_leg(sid, leg, state=LegState.CLOSED.value, exit_price=info.exit_price,

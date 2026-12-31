@@ -176,6 +176,11 @@ class ExnessDirectBridge:
                     asyncio.create_task(self._fetch_symbols_bg())
                 except Exception:
                     pass
+                try:
+                    # v4: heartbeat — server bo'sh sessiyani uzmasin (har 20 s keep-alive)
+                    self.client.start_heartbeat(interval=20)
+                except Exception as _hb_err:  # noqa: BLE001
+                    logger.debug("[EXNESS] heartbeat yoqilmadi: %s", _hb_err)
                 self._last_ping = time.time()
                 logger.info("[EXNESS] Ulanish muvaffaqiyatli: login=%s server=%s", self.login, self.server)
                 return True
@@ -365,7 +370,15 @@ class ExnessDirectBridge:
         if not await self.ensure_connected():
             return None
         try:
-            raw_pos = await asyncio.wait_for(self.client.get_positions(), timeout=8.0)
+            raw_pos = None
+            for _try in range(2):  # v5: timeout bo'lsa bir marta qayta urinadi
+                try:
+                    raw_pos = await asyncio.wait_for(self.client.get_positions(), timeout=8.0)
+                    break
+                except asyncio.TimeoutError:
+                    if _try == 1:
+                        raise
+                    await asyncio.sleep(0.5)
             res = []
             for p in raw_pos or []:
                 p_type = getattr(p, "type", "BUY")

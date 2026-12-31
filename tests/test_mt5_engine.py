@@ -313,7 +313,9 @@ def test_broker_disconnected_tick_changes_nothing():
     b.tp_hit(legs_of(s, 1)[1]["ticket"])
     b.connected = False
     run(e.tick())
-    assert s.get_trade(1)["state"] == TradeState.OPEN.value
+    # v5: uzilishda ham tarixdan TP ko'rinadi (ko'r bo'lmaymiz), lekin BE hali qo'yilmaydi
+    assert legs_of(s, 1)[1]["state"] == LegState.CLOSED.value
+    assert s.get_trade(1)["state"] == TradeState.TP1_HIT.value
     b.connected = True
     run(e.tick())
     assert s.get_trade(1)["state"] == TradeState.BE_SET.value
@@ -352,3 +354,16 @@ def test_restart_resumes_tracking_from_database():
         s2.close()
     finally:
         os.remove(path)
+
+
+def test_tp_leg_sends_receipt_immediately_even_when_positions_unreadable():
+    msgs = []
+    b, s, e, _ = make(msgs=msgs)
+    run(e.open_signal(sig()))
+    b.tp_hit(legs_of(s, 1)[1]["ticket"])
+    b.connected = False          # pozitsiya o'qilmayapti
+    run(e.tick())
+    assert any("Lot 1 TP da yopildi" in m and "MT5 ticket" in m for m in msgs), msgs
+    b.connected = True
+    run(e.tick())
+    assert s.get_trade(1)["state"] == TradeState.BE_SET.value

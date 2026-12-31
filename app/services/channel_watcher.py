@@ -346,6 +346,16 @@ async def _process_msg(msg, ch: dict) -> None:
         ch["last_msg_id"] = max(last, mid)
 
 
+_WARN_TS: dict = {}
+
+
+def _warn_limited(key: str, msg: str, *args) -> None:
+    import time as _t
+    if _t.time() - _WARN_TS.get(key, 0.0) > 3600:
+        _WARN_TS[key] = _t.time()
+        logger.warning(msg, *args)
+
+
 async def _resolve(client, ch: dict):
     username = (ch.get("username") or "").lstrip("@")
     chat_id = ch.get("chat_id")
@@ -353,7 +363,7 @@ async def _resolve(client, ch: dict):
         if username:
             return await client.get_entity(username)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[CH-WATCH] entity @%s: %s", username, exc)
+        _warn_limited(f"u:{username}", "[CH-WATCH] entity @%s: %s", username, exc)
     if chat_id:
         bare = peer_bare(chat_id)
         try:
@@ -365,7 +375,7 @@ async def _resolve(client, ch: dict):
         try:
             return await client.get_entity(int(chat_id))
         except Exception as exc:  # noqa: BLE001
-            logger.warning("[CH-WATCH] entity id %s: %s", chat_id, exc)
+            _warn_limited(f"i:{chat_id}", "[CH-WATCH] entity id %s: %s — kanal ID/ruxsatni tekshiring", chat_id, exc)
     try:
         uname = username.lower() if username else ""
         want = peer_bare(chat_id) if chat_id else None

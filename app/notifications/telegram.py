@@ -1084,6 +1084,11 @@ class TelegramNotifier:
         self._recent_sent: dict[str, float] = {}
         self._sent_result_signals: set[int] = set()
 
+    @property
+    def bot(self):
+        """v5: persist/send_document uchun bot obyekti (ilgari yo'q edi)."""
+        return self._bot
+
     def bind_bot(self, bot: Bot) -> None:
         global _global_bot
         self._bot = bot
