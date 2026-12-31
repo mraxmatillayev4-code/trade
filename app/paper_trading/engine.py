@@ -86,7 +86,7 @@ class PaperEngine:
 
     # ---------- Signalga bitim ochish (avto-trade yoqilgan har bir user uchun) ----------
     async def open_for_signal(self, session: AsyncSession, signal: Signal,
-                              user_ids: list[int]) -> int:
+                              user_ids: list[int], *, skip_broker_queue: bool = False) -> int:
         """Har signal: 2 ta lot — 2 lot ham OXIRGI TP da yopiladi (v109)."""
         opened = 0
         _skips: list = []
@@ -141,10 +141,10 @@ class PaperEngine:
                 # v136: LOTLAR VA QISMLAR (PARTIAL TP + RUNNER)
                 from app.services import lot_settings as _LS
                 _cfg_parts = await _LS.get_parts_config(session, uid)
-                _p1_c = int(_cfg_parts.get("p1_count", 2))
+                _p1_c = int(_cfg_parts.get("p1_count", 1))
                 _p1_l = float(_cfg_parts.get("p1_lot", 0.01))
                 _p1_pips = float(_cfg_parts.get("p1_pips", 30.0) or 30.0)
-                _p2_c = int(_cfg_parts.get("p2_count", 2))
+                _p2_c = int(_cfg_parts.get("p2_count", 1))
                 _p2_l = float(_cfg_parts.get("p2_lot", 0.01))
 
                 from app.engine.sizing import pip_size as _pip_size_fn
@@ -246,11 +246,12 @@ class PaperEngine:
         if opened:
             await session.commit()
             logger.info("[PAPER] signal #%s uchun %d ta lot ochildi", signal.id, opened)
-            # v74: broker ulangan bo'lsa — ochish buyruqlari navbatga
-            try:
-                await self._broker_open(session, signal, user_ids)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("[BRK] ochishni yuborish: %s", exc)
+            # v74: broker ulangan bo'lsa — ochish buyruqlari navbatga (agar to'g'ridan-to'g'ri ochilmagan bo'lsa)
+            if not skip_broker_queue:
+                try:
+                    await self._broker_open(session, signal, user_ids)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("[BRK] ochishni yuborish: %s", exc)
         return opened
 
     async def _broker_open(self, session: AsyncSession, signal, user_ids) -> None:

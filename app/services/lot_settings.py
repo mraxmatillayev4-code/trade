@@ -27,10 +27,10 @@ COUNT_CHOICES: tuple[int, ...] = (1, 2, 3, 4, 5)
 PIP_CHOICES: tuple[float, ...] = (20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0)
 
 DEFAULT_LOT = 0.01
-DEFAULT_P1_COUNT = 2
+DEFAULT_P1_COUNT = 1
 DEFAULT_P1_LOT = 0.01
 DEFAULT_P1_PIPS = 30.0
-DEFAULT_P2_COUNT = 2
+DEFAULT_P2_COUNT = 1
 DEFAULT_P2_LOT = 0.01
 DEFAULT_P2_PIPS = 50.0
 DEFAULT_BE_ENABLED = True
@@ -68,7 +68,7 @@ def clean(lot) -> float:
         return DEFAULT_LOT
 
 
-def clean_count(val, default: int = 2) -> int:
+def clean_count(val, default: int = 1) -> int:
     try:
         s = str(val).replace("ta", "").replace("lot", "").replace("🔢", "").strip()
         x = int(float(s))

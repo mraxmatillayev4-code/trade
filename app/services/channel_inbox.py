@@ -2556,7 +2556,7 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                     signal.entry_note or "")
         return "ok"
 
-    # v224: HAQIQIY EXNESS MT5 IJROSI (Virtual muhit va soxta 'KIRISH BAJARILDI' yo'q!)
+    # v224/v231: HAQIQIY EXNESS MT5 IJROSI (dublyajsiz, sozlamalardagi lotlar soni bo'yicha)
     from app.services import broker as _brk_direct
     from app.services.broker_exness_exec import _fresh_bridge
     _bcfg_direct = await _brk_direct.load_cfg(session)
@@ -2573,19 +2573,44 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
 
             from app.services import lot_settings as _LS_d
             _parts_d = await _LS_d.get_parts_config(session, None)
-            _lot_d = float(_parts_d.get("p1_lot", 0.01) or 0.01)
+            _p1_c = max(1, int(_parts_d.get("p1_count", 1) or 1))
+            _p2_c = max(1, int(_parts_d.get("p2_count", 1) or 1))
+            _p1_l = max(0.01, float(_parts_d.get("p1_lot", 0.01) or 0.01))
+            _p2_l = max(0.01, float(_parts_d.get("p2_lot", 0.01) or 0.01))
 
-            # 1. Lot 1 ochish
-            res1 = await _bridge.open_market(_sym_actual, _side_str, _lot_d, sl=_sl_f, tp=_tp1_f, comment="SINO Lot1")
-            # 2. Lot 2 ochish
-            res2 = await _bridge.open_market(_sym_actual, _side_str, _lot_d, sl=_sl_f, tp=_tp2_f, comment="SINO Lot2")
+            _opened_tickets: list[int] = []
+            _open_prices: list[float] = []
+            _last_err: str = ""
 
-            _t1 = int(res1.get("ticket") or 0) if res1.get("ok") else 0
-            _t2 = int(res2.get("ticket") or 0) if res2.get("ok") else 0
+            # 1. Lot 1 ochish (_p1_c ta lot)
+            for _i in range(_p1_c):
+                res1 = await _bridge.open_market(_sym_actual, _side_str, _p1_l, sl=_sl_f, tp=_tp1_f, comment="SINO Lot1")
+                if res1.get("ok"):
+                    _t = int(res1.get("ticket") or 0)
+                    if _t > 0:
+                        _opened_tickets.append(_t)
+                    _p = float(res1.get("price") or 0.0)
+                    if _p > 0:
+                        _open_prices.append(_p)
+                else:
+                    _last_err = str(res1.get("error") or "")
 
-            if _t1 > 0 or _t2 > 0:
+            # 2. Lot 2 ochish (_p2_c ta lot)
+            for _i in range(_p2_c):
+                res2 = await _bridge.open_market(_sym_actual, _side_str, _p2_l, sl=_sl_f, tp=_tp2_f, comment="SINO Lot2")
+                if res2.get("ok"):
+                    _t = int(res2.get("ticket") or 0)
+                    if _t > 0:
+                        _opened_tickets.append(_t)
+                    _p = float(res2.get("price") or 0.0)
+                    if _p > 0:
+                        _open_prices.append(_p)
+                else:
+                    _last_err = str(res2.get("error") or "")
+
+            if _opened_tickets:
                 # MT5 da bitimlar haqiqatan ochildi!
-                _open_px = float(res1.get("price") or res2.get("price") or signal.entry or 0.0)
+                _open_px = _open_prices[0] if _open_prices else float(signal.entry or 0.0)
                 signal.entry = _open_px
                 signal.is_active = True
                 await session.commit()
@@ -2594,45 +2619,26 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                 if _tracker is not None:
                     if not hasattr(_tracker, "_exness_seen_tickets"):
                         _tracker._exness_seen_tickets = {}
-                    _sig_tkts = {t for t in (_t1, _t2) if t > 0}
-                    if _sig_tkts:
-                        _tracker._exness_seen_tickets.setdefault(int(signal.id), set()).update(_sig_tkts)
+                    _tracker._exness_seen_tickets.setdefault(int(signal.id), set()).update(_opened_tickets)
 
-                # Paper positions yaratish (faqat MT5 ga bog'liq kuzatuv uchun)
+                # Paper positions yaratish (faqat MT5 ga bog'liq kuzatuv uchun — broker navbatiga qayta tushmasligi uchun skip_broker_queue=True!)
                 if _paper is not None:
                     try:
                         db_ids = await crud.get_all_active_users(session)
                         user_ids = _recipient_ids(settings, db_ids)
-                        await _paper.open_for_signal(session, signal, user_ids)
-                    except Exception:
-                        pass
+                        await _paper.open_for_signal(session, signal, user_ids, skip_broker_queue=True)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("[CH] direct paper open: %s", exc)
 
-                # Foydalanuvchiga 100% haqiqiy MT5 tasdig'i bilan xabar berish
-                _p1_pips_txt = f"+{int(_parts_d.get('p1_pips', 30))} pip"
-                _p2_pips_txt = f"+{int(_parts_d.get('p2_pips', 50))} pip"
-                _dir_emo = "🟢 BUY" if _side_str == "BUY" else "🔴 SELL"
-                _tickets_txt = f"#{_t1} (Lot 1), #{_t2} (Lot 2)" if (_t1 and _t2) else f"#{_t1 or _t2}"
+                logger.info("[CH] MT5 da %d ta lot ochildi (tickets: %s). Rasmiy signal kartasi yuborilmoqda.",
+                            len(_opened_tickets), _opened_tickets)
 
-                from app.engine.sizing import pip_size as _PSZ_O
-                _pip_o = float(_PSZ_O(signal.symbol) or 0.1)
-                _sl_pips_o = abs(_open_px - _sl_f) / _pip_o if (_pip_o > 0 and _open_px > 0 and _sl_f > 0) else 0.0
-
-                await tell_admin(
-                    f"✅ <b>EXNESS MT5 DA BITIM OCHILDI!</b>\n"
-                    f"━━━━━━━━━━━━━━━━\n"
-                    f"💰 <b>{symbol}</b>  •  {_dir_emo}\n"
-                    f"📡 <b>Manba:</b> {_esc(src)}\n"
-                    f"🧾 <b>MT5 Ticketlar:</b> <code>{_tickets_txt}</code>\n"
-                    f"▶️ <b>Haqiqiy kirish:</b> <b>{_open_px:,.2f}</b>\n"
-                    f"🛑 <b>Stop Loss:</b> <b>{_sl_f:,.2f}</b> (-{_sl_pips_o:,.0f} pip)\n"
-                    f"🎯 <b>Lot 1 TP:</b> <b>{_tp1_f:,.2f}</b> ({_p1_pips_txt})\n"
-                    f"🎯 <b>Lot 2 TP:</b> <b>{_tp2_f:,.2f}</b> ({_p2_pips_txt})\n"
-                    f"⚡️ <i>Haqiqiy Exness hisobingizda bitimlar ochildi va kuzatuvga olindi.</i>"
-                )
+                # v231: Rasmiy signal kartasini barcha interaktiv tugmalari bilan yuborish (1-rasmdagi kabi!)
+                await _notify(signal)
                 return "ok"
             else:
                 # MT5 rad etdi!
-                _err_msg = str(res1.get("error") or res2.get("error") or "Broker buyurtmani qabul qilmadi")
+                _err_msg = _last_err or "Broker buyurtmani qabul qilmadi"
                 signal.is_active = False
                 await session.commit()
                 await tell_admin(
