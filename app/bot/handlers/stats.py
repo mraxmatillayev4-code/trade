@@ -52,8 +52,8 @@ async def build_stats_text(user_id: int | None = None) -> str:
 
                 if _brk.is_exness(bcfg):
                     try:
-                        from app.services.broker_exness import ExnessDirectBridge
-                        br = ExnessDirectBridge(int(bcfg["login"]), _brk.get_password(bcfg), srv)
+                        from app.services.broker_exness_exec import _fresh_bridge
+                        br = _fresh_bridge(bcfg)
                         info = await asyncio.wait_for(br.account_info(), timeout=2.5)
                         if info and info.get("balance") is not None:
                             bal = float(info["balance"])

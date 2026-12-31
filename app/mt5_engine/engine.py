@@ -108,15 +108,15 @@ class TradeEngine:
 
         px = await self.broker.price(sig.symbol, sig.side)
         if px is None:
-            return self._fail(sid, "narx olinmadi (broker ulanmagan)")
+            return await self._fail(sid, "narx olinmadi (MT5 ulanmagan)")
         if sig.entry_hint:
             dev = abs(px - sig.entry_hint) / sig.pip_size
             if dev > sig.max_deviation_pips:
-                return self._fail(sid, f"narx signaldan {dev:.1f} pip uzoq (limit {sig.max_deviation_pips})")
+                return await self._fail(sid, f"narx signaldan {dev:.1f} pip uzoq (limit {sig.max_deviation_pips})")
 
         plan = self._plan(sig, px)
         if not plan:
-            return self._fail(sid, "lotlar soni 0")
+            return await self._fail(sid, "lotlar soni 0")
         tp1 = next((p[3] for p in plan if p[1] == 1), None)
         tp2 = next((p[3] for p in plan if p[1] == 2), None)
         self.store.update_trade(sid, tp1=tp1, tp2=tp2)
@@ -140,8 +140,9 @@ class TradeEngine:
                         f"kirish={entry}, lotlar={[(l['leg'], l['grp'], l['state']) for l in legs]}")
         return {"ok": new_state != TradeState.FAILED, "state": new_state.value}
 
-    def _fail(self, sid: int, why: str) -> dict:
+    async def _fail(self, sid: int, why: str) -> dict:
         self.store.update_trade(sid, state=TradeState.FAILED.value, note=why)
+        await self._say(f"\u274c Signal #{sid}: MT5 OCHILMADI \u2014 {why}. Savdo ochilmadi (paper/virtual emas).")
         return {"ok": False, "reason": why}
 
     async def _send_leg(self, sig: SignalSpec, leg: int, grp: int, volume: float, tp: float) -> None:

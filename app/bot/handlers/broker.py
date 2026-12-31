@@ -969,8 +969,8 @@ async def cb_status(cb: CallbackQuery) -> None:
         cfg = await brk.load_cfg(s)
         if cfg and brk.is_exness(cfg) and brk.is_ready(cfg):
             try:
-                from app.services.broker_exness import ExnessDirectBridge
-                bridge = ExnessDirectBridge(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
+                from app.services.broker_exness_exec import _fresh_bridge
+                bridge = _fresh_bridge(cfg)
                 info = await bridge.account_info()
                 if info and "balance" in info:
                     poss = await bridge.positions()
@@ -1018,14 +1018,9 @@ async def cb_positions(cb: CallbackQuery) -> None:
         poss = cfg.get("positions") or []
     if not poss:
         try:
-            from app.services.broker_exness import ExnessDirectBridge
-            _tmp = ExnessDirectBridge(int(cfg["login"]), brk.get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
-            poss = await _tmp.positions()
-            if _tmp.client:
-                try:
-                    await _tmp.client.disconnect()
-                except Exception:
-                    pass
+            from app.services.broker_exness_exec import _fresh_bridge
+            _tmp = _fresh_bridge(cfg)
+            poss = await _tmp.positions() if _tmp else []
         except Exception:
             poss = []
     if not poss:

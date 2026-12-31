@@ -2567,6 +2567,8 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                         signal.id, exec_res.get("tickets"))
             return "ok"
         logger.warning("[CH] ExnessTrader ijro qila olmadi: %s", exec_res.get("reason"))
+        await ExnessTrader.mark_failed(session, signal, exec_res.get("reason") or "xato")
+        return "mt5_failed"  # Exness ulangan: virtual (paper) savdo ochilmaydi
 
     if _paper is not None:
         try:

@@ -421,13 +421,12 @@ async def get_live_broker_price(session: AsyncSession, symbol: str = "XAUUSD") -
     if not is_exness(cfg) or not is_ready(cfg):
         return None
     try:
-        from app.services.broker_exness_exec import _STATE
+        from app.services.broker_exness_exec import _STATE, _fresh_bridge
         bridge = None
         if _STATE.get("bridge") and _STATE["bridge"].client and _STATE["bridge"].client.is_connected:
             bridge = _STATE["bridge"]
         else:
-            from app.services.broker_exness import ExnessDirectBridge
-            bridge = ExnessDirectBridge(int(cfg["login"]), get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
+            bridge = _fresh_bridge(cfg)
         return await asyncio.wait_for(bridge.get_price(symbol), timeout=6.0)
     except Exception as exc:  # noqa: BLE001
         logger.debug("[BRK] get_live_broker_price xatosi: %s", exc)
@@ -441,13 +440,12 @@ async def get_broker_candles_df(session: AsyncSession, symbol: str = "XAUUSD", t
     if not is_exness(cfg) or not is_ready(cfg):
         return None
     try:
-        from app.services.broker_exness_exec import _STATE
+        from app.services.broker_exness_exec import _STATE, _fresh_bridge
         bridge = None
         if _STATE.get("bridge") and _STATE["bridge"].client and _STATE["bridge"].client.is_connected:
             bridge = _STATE["bridge"]
         else:
-            from app.services.broker_exness import ExnessDirectBridge
-            bridge = ExnessDirectBridge(int(cfg["login"]), get_password(cfg), str(cfg.get("server") or "Exness-MT5Trial"))
+            bridge = _fresh_bridge(cfg)
         return await asyncio.wait_for(bridge.get_candles_df(symbol, timeframe=timeframe, count=count), timeout=6.0)
     except Exception as exc:  # noqa: BLE001
         logger.debug("[BRK] get_broker_candles_df: %s", exc)
@@ -474,6 +472,13 @@ async def enqueue(session: AsyncSession, action: str, **fields) -> int:
     if act not in ACTIONS:
         logger.warning("[BRK] noma'lum amal: %s", action)
         return 0
+    try:
+        from app.services.exness_trader import exness_owned
+        if exness_owned(await load_cfg(session)):
+            logger.info("[BRK] Exness yangi mt5_engine boshqaradi — eski navbat %s e'tiborsiz", act)
+            return 0
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("[BRK] owned tekshiruv: %s", exc)
     out = await _load_out(session)
     out["seq"] = int(out.get("seq") or 0) + 1
     item = {

@@ -78,3 +78,27 @@ def test_adapter_flow_open_be_close():
         assert len(b.pos) == 0
 
     asyncio.run(scenario())
+
+
+def test_engine_price_fail_notifies_mt5_ochilmadi():
+    import asyncio
+    from app.mt5_engine import EngineConfig, Store, TradeEngine, Side, SignalSpec
+    from tests.fake_broker_mt5 import FakeBroker
+    msgs = []
+
+    async def notify(t):
+        msgs.append(t)
+
+    class NoPrice(FakeBroker):
+        async def price(self, symbol, side):
+            return None
+
+    import tempfile, os
+    store = Store(os.path.join(tempfile.mkdtemp(), "t.db"))
+    eng = TradeEngine(NoPrice(), store, EngineConfig(), notify=notify)
+    spec = SignalSpec(signal_id=901, symbol="XAUUSD", side=Side.BUY, sl=3566.0,
+                      entry_hint=3570.0, pip_size=0.1, max_deviation_pips=15.0)
+    res = asyncio.run(eng.open_signal(spec))
+    assert res["ok"] is False
+    assert any("MT5 OCHILMADI" in m for m in msgs), msgs
+    assert not any("BAJARILDI" in m for m in msgs)

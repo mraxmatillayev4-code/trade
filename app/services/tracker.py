@@ -416,6 +416,8 @@ class SignalTracker:
                 if await ExnessTrader.is_exness_active(session):
                     ex_res = await ExnessTrader.execute_signal(session, signal, notifier=notifier)
                     logger.info("[TRACKER] ExnessTrader KIRDI ijrosi (#%s): %s", signal.id, ex_res)
+                    if not ex_res.get("ok") and not ex_res.get("already_executed"):
+                        await ExnessTrader.mark_failed(session, signal, ex_res.get("reason") or "xato")
                 else:
                     from app.services.channel_inbox import _users_for_signal
                     users = await _users_for_signal(session, self._settings)
@@ -779,7 +781,8 @@ class SignalTracker:
         try:
             from app.services import broker as _brk
             _b_cfg = await _brk.load_cfg(session)
-            if _brk.is_exness(_b_cfg) and _brk.is_ready(_b_cfg):
+            from app.services.exness_trader import LEGACY_EXNESS_TRACKER as _LEG
+            if _LEG and _brk.is_exness(_b_cfg) and _brk.is_ready(_b_cfg):
                 _exness_active = True
                 _sig_sym = str(signal.symbol or "").upper().replace("/", "").replace("_", "")
                 if _sig_sym.endswith("USDT"):
@@ -1362,7 +1365,8 @@ class SignalTracker:
                                         sl=float(_be_sl), comment="SINO Lot2",
                                         signal_id=int(getattr(signal, "id", 0) or 0))
                                     # v139/v216: Exness Direct ga to'g'ridan-to'g'ri darhol yuborish (ulangan ko'prik orqali)
-                                    if _brk.is_exness(_cfg_b):
+                                    from app.services.exness_trader import LEGACY_EXNESS_TRACKER as _LEG2
+                                    if _LEG2 and _brk.is_exness(_cfg_b):
                                         from app.services.broker_exness_exec import _fresh_bridge
                                         _ex_b = _fresh_bridge(_cfg_b)
                                         if _ex_b:
@@ -1452,7 +1456,8 @@ class SignalTracker:
             try:
                 from app.services import broker as _brk_be
                 _cfg_be = await _brk_be.load_cfg(session)
-                if _brk_be.is_ready(_cfg_be) and _brk_be.is_exness(_cfg_be):
+                from app.services.exness_trader import LEGACY_EXNESS_TRACKER as _LEG3
+                if _LEG3 and _brk_be.is_ready(_cfg_be) and _brk_be.is_exness(_cfg_be):
                     from app.services.broker_exness_exec import _fresh_bridge
                     _ex_b_be = _fresh_bridge(_cfg_be)
                     if _ex_b_be:

@@ -507,7 +507,9 @@ def plan_lines(signal) -> list[str]:
     if mode == "SIGNAL_UND":
         src += " · qaytish rejimi (v122)"
     head = ""
-    if st == "WAIT":
+    if note.startswith("MT5 ochilmadi"):
+        head = "\u274C <b>MT5 OCHILMADI</b> \u2014 savdo ochilmadi"
+    elif st == "WAIT":
         head = "\u23F3 <b>KIRISH KUTILMOQDA</b>"
     elif st == "FILLED":
         head = "\u2705 <b>KIRISH BAJARILDI</b>"
