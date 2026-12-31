@@ -319,9 +319,9 @@ async def _exness_deals_for_period(session: AsyncSession, start_utc: datetime, e
 
 
 async def _paper_3(session, user_id, acc, *, full: bool = False,
-                   since=None, until=None) -> list[str]:
+                   since=None, until=None, pre_ex_deals: list | None = None) -> list[str]:
     """v109 (TALAB): YAGONA HISOB — KANAL / O'ZI bo'linishi olib tashlandi.
-    v176/v177: Exness ulangan bo'lsa, natija 100% Exness MT5 deals dan hisoblanadi (virtualga fallback qilmaydi)!
+    v176/v177/v229: Exness ulangan bo'lsa, natija 100% Exness MT5 deals dan hisoblanadi (virtualga fallback qilmaydi)!
     """
     bal_txt = ""
     is_ex = False
@@ -335,17 +335,19 @@ async def _paper_3(session, user_id, acc, *, full: bool = False,
             b_bal = float(b_cfg.get("balance") or 0.0)
             if b_bal > 0:
                 bal_txt = f"  ·  Exness balansi: <b>${b_bal:,.2f}</b>"
-            if since is not None and until is not None:
+            if pre_ex_deals is not None:
+                ex_deals = pre_ex_deals
+            elif since is not None and until is not None:
                 ex_deals = await _exness_deals_for_period(session, since, until)
-                if ex_deals:
-                    ex_pnl = sum(
-                        float(d.get("profit") or 0.0) +
-                        float(d.get("swap") or 0.0) +
-                        float(d.get("commission") or 0.0)
-                        for d in ex_deals
-                    )
-                else:
-                    ex_pnl = 0.0
+            if ex_deals:
+                ex_pnl = sum(
+                    float(d.get("profit") or 0.0) +
+                    float(d.get("swap") or 0.0) +
+                    float(d.get("commission") or 0.0)
+                    for d in ex_deals
+                )
+            else:
+                ex_pnl = 0.0
     except Exception as exc:
         logger.debug("[REPORT] exness check: %s", exc)
 
@@ -521,7 +523,7 @@ async def build_report(
         f"💎 Pipslar — JAMI netto (2-lot): <b>+{_win_pips:,.0f}</b> / "
         f"−{_loss_pips:,.0f}  (jami <b>{_net_pips:+,.0f}</b>)",
     ]
-    lines += await _paper_3(session, user_id, None, since=start_utc, until=end_utc)
+    lines += await _paper_3(session, user_id, None, since=start_utc, until=end_utc, pre_ex_deals=ex_deals)
     if is_ex and not ex_deals:
         lines += ["ℹ️ Bu davrda Exness hisobida yopilgan bitim yo'q."]
     elif not is_ex and not created:

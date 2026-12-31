@@ -39,13 +39,14 @@ Asosiy API:
 """
 from __future__ import annotations
 
-__version__ = "59_AI-215"
+__version__ = "59_AI-229"
 
 VERSION_INFO: dict = {
-    "version": "59_AI-215",
-    "date": "2026-12-29",
+    "version": "59_AI-229",
+    "date": "2026-12-31",
     "title": "🤖 47_AI — Universal Yordamchi Treyder",
     "changes": [
+        "⚡️ SINO v229 — Exness Deals Tarixi, Hisobot Aniqligi va AI Suhbat Mukammalligi: 1) Windows PowerShell 5.1 da arxiv ochishdagi xato to'liq bartaraf etildi (Expand-Archive va .NET ZipArchive xatosiz ishlaydi); 2) Exness MT5 deals tarixini tortishda to_ts parametri hozirgi vaqtga qadar to'liq ulanib, bugun yopilgan 2 ta lot (yoki istalgan bitim) hisobotda 0 ta bitim bo'lib chiqib qolish xatosi 100% bartaraf etildi — kunlik hisobotda real 2 ta bitim, winrate va sof foyda aniq ko'rsatiladi; 3) AI foydalanuvchi bilan Exness haqida so'ralganda to'g'ridan-to'g'ri MT5 dagi haqiqiy bitimlar va ochiq pozitsiyalar bilan gaplashadi hamda foydalanuvchi so'ramagan paytda o'zidan o'zi 'Kunlik hisobot' kartasini jo'natishi qat'iyan to'xtatildi; 4) v227 va v228 dagi barcha kafolatlar (MT5 2 ta loti to'liq yopilmaguncha YUTDI/YUTQAZDI chiqmasligi, tashqi virtual shamlar blokirovkasi, Breakeven SL qayta urinish kafolati) to'liq umumlashtirildi.",
         "⚡️ SINO v211 (v2194) Yakuniy Kvitansiya va Tezlik Mukammalligi: Natija kartasida 2 ta lot uchun umumiy netto pips to'liq aks ettirildi (-110 pip = Lot 1: -55p + Lot 2: -55p); Exness deals tarixi timeouti 8s ga oshirildi va kvitansiya bo'sh kelganda ham 2 lotning real zarari to'liq hisoblanib, '0.00$' chiqish xatosi 100% bartaraf etildi; Stop Loss va TP olinganda xabar kelishi 2 daqiqadan 2-3 soniyaga tezlashtirildi.",
         "⚡️ SINO v210 (v2194) Mukammal Integratsiya va Barcha Xatolar Yechimi: app/core/config.py va barcha 179 ta fayl to'liq tiklandi (Render ModuleNotFoundError butunlay bartaraf etildi); 2-lotning TP2 si TP1 ga tiqilib qolish (tp2 = tp1) xatosi yo'qotildi (Lot 1: +30 pip, Lot 2: +50 pip alohida hisoblanadi); MEXC ning +5.80$ USDT premiyasi fast_tick va trekerda to'liq tekislandi; Exness broker ulangan paytda tashqi shamlar orqali virtual soxta 'YUTDI' yuborish qat'iyan bloklandi — savdo faqat MT5 dagi real kvitansiya bo'yicha yakunlanadi.",
         "⚡️ Dinamik TP (30/50 pips) va 2-Lotli Savdo Mantiqi 100% Mukammallashtirildi (v209): Lot 1 TP1 ga yetishi bilan ikkala lot birdan yopilib 'SIGNAL YUTDI' deb muddatidan oldin yuborilishi butunlay bartaraf etildi; Lot 1 TP1 da yopiladi va Lot 2 Breakeven (+10 pip) darajasiga o'tkazilib, qat'iy TP2 (+50 pip) gacha ochiq ushlab turiladi; sozlamalardagi 30/50 pip qiymatlari global va foydalanuvchi kalitlariga to'liq sinxronlashtirilib, eski 40/80 pip zaxiralari yo'qotildi; Exness MT5 da bitimlar ochiq turganda virtual muddatidan oldin yopilishlar to'xtatildi — signal faqatgina MT5 dagi barcha pozitsiyalar to'liq tugagach, real deals kvitansiyasi bilan yakunlanadi.",

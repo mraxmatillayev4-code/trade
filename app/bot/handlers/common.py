@@ -1824,16 +1824,23 @@ async def _execute_ai_actions(session, uid: int, text: str, prompt: str = "", me
                 d_val = parse_date_input(params.get("date", ""))
 
                 p_low = (prompt or "").lower()
-                if p_val in ("yesterday", "kecha", "kechagi") or (
-                    d_val is None and any(w in p_low for w in ("kecha", "kechagi", "yesterday", "o'tgan kun"))
-                ):
-                    d_val = (datetime.now(LOCAL_TZ) - timedelta(days=1)).date()
-                    p_val = "yesterday"
+                # v229: Faqat foydalanuvchi ANIQ hisobot so'ragandagina hisobot kartasi yuboriladi!
+                # Oddiy suhbatda ("exness bitimlarimni ko'rchi", "soqqani qilyapman") uning ruxsatisiz hisobot yubormaslik!
+                user_asked_report = any(w in p_low for w in (
+                    "hisobot", "hisobotni", "hisobotim", "hisoboti", "otchet", "report", "kunlik hisobot",
+                    "haftalik hisobot", "oylik hisobot", "hisobot ber", "hisobot chiqar", "hisobot ko'rsat"
+                ))
+                if user_asked_report:
+                    if p_val in ("yesterday", "kecha", "kechagi") or (
+                        d_val is None and any(w in p_low for w in ("kecha", "kechagi", "yesterday", "o'tgan kun"))
+                    ):
+                        d_val = (datetime.now(LOCAL_TZ) - timedelta(days=1)).date()
+                        p_val = "yesterday"
 
-                rep_txt = await report_on_demand(session, p_val, user_id=uid, target_date=d_val)
-                if rep_txt and message is not None:
-                    await message.answer(rep_txt, parse_mode="HTML", reply_markup=kb.reports_reply())
-                    report.append(f"Rasmiy {p_val} hisoboti yuborildi 📊")
+                    rep_txt = await report_on_demand(session, p_val, user_id=uid, target_date=d_val)
+                    if rep_txt and message is not None:
+                        await message.answer(rep_txt, parse_mode="HTML", reply_markup=kb.reports_reply())
+                        report.append(f"Rasmiy {p_val} hisoboti yuborildi 📊")
 
             elif act in ("ADD_ADMIN", "ADMIN_ADD"):
                 from app.core import access as _core_acc

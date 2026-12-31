@@ -673,7 +673,32 @@ class Application:
             async def _loader116(session):
                 rows = await session.execute(
                     _sel116(_Sig116).where(_Sig116.is_active.is_(True)))
-                return list(rows.scalars().all())
+                res = list(rows.scalars().all())
+
+                # v228: Agar MT5 da ochiq pozitsiya bo'lsa-yu, lekin signal muddatidan oldin yopib yuborilgan bo'lsa:
+                # uni qayta faollashtirib, MT5 da to'liq yopilgunicha kuzatishda davom etamiz!
+                try:
+                    from app.services import broker as _brk_chk
+                    _b_cfg_chk = await _brk_chk.load_cfg(session)
+                    if _brk_chk.is_exness(_b_cfg_chk) and _brk_chk.is_ready(_b_cfg_chk):
+                        from app.services.broker_exness_exec import _fresh_bridge
+                        _ex_b_chk = _fresh_bridge(_b_cfg_chk)
+                        if _ex_b_chk:
+                            _open_b_poss = await asyncio.wait_for(_ex_b_chk.positions(), timeout=2.5)
+                            if _open_b_poss:
+                                if not res:
+                                    last_sig = (await session.execute(
+                                        _sel116(_Sig116).order_by(_Sig116.id.desc()).limit(1)
+                                    )).scalar_one_or_none()
+                                    if last_sig and (not last_sig.is_active):
+                                        last_sig.is_active = True
+                                        await session.commit()
+                                        res.append(last_sig)
+                                        logger.info("[RECOVERY] MT5 da ochiq bitim bor (#%s), signal qayta faollashtirildi!", last_sig.id)
+                except Exception:
+                    pass
+
+                return res
 
             async def _pxf116(sym):
                 try:

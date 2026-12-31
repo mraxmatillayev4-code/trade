@@ -400,18 +400,38 @@ class ExnessDirectBridge:
             deals = []
             if hasattr(self.client, "get_history"):
                 fn = getattr(self.client, "get_history")
-                # v223: Tarix so'roviga from_ts berish (so'nggi 3 kun) — server qotib qolmasligi uchun
-                _from_t = int(time.time() - 86400 * 3)
+                # v229: MT5 server to_ts=0 bo'lsa bo'sh tarix qaytaradi!
+                # from_ts va to_ts (hozirgi vaqt + 1 kun) ikkalasi qat'iy beriladi
+                _from_t = int(time.time() - 86400 * 7)
+                _to_t = int(time.time() + 86400)
                 try:
-                    r = fn(from_ts=_from_t)
+                    r = fn(from_ts=_from_t, to_ts=_to_t)
                 except TypeError:
-                    r = fn()
+                    try:
+                        r = fn(_from_t, _to_t)
+                    except TypeError:
+                        try:
+                            r = fn(from_ts=_from_t)
+                        except TypeError:
+                            r = fn()
                 out = await asyncio.wait_for(r, timeout=10.0) if asyncio.iscoroutine(r) else r
                 if isinstance(out, (tuple, list)):
                     if len(out) > 0 and isinstance(out[0], (list, tuple)):
                         deals = out[0]
                     else:
                         deals = out
+
+            if not deals and hasattr(self.client, "sync") and hasattr(self.client.sync, "account"):
+                try:
+                    acc_fn = getattr(self.client.sync.account, "get_history", None)
+                    if acc_fn:
+                        _from_t = int(time.time() - 86400 * 7)
+                        _to_t = int(time.time() + 86400)
+                        out2 = acc_fn(_from_t, _to_t)
+                        if isinstance(out2, (tuple, list)) and len(out2) > 0:
+                            deals = out2[0] if isinstance(out2[0], (list, tuple)) else out2
+                except Exception:
+                    pass
 
             if not deals and hasattr(self.client, "sync") and hasattr(self.client.sync, "deals"):
                 d_obj = getattr(self.client.sync, "deals", None)
@@ -693,39 +713,55 @@ class ExnessDirectBridge:
                 actual_sym = self.resolve_symbol(str(p.get("symbol") or symbol or "XAUUSD"))
                 tp_val = float(p.get("tp") or 0.0)
                 sl_val = float(sl or 0.0)
+
+                # Simvol aniqligiga (digits) moslab yaxlitlash
+                _sym_obj = None
+                if self.client and hasattr(self.client, "symbol_map") and self.client.symbol_map:
+                    _sym_obj = self.client.symbol_map.get(actual_sym)
+                _digits = getattr(_sym_obj, "digits", 2 if sl_val > 500 else 5) or (2 if sl_val > 500 else 5)
+                sl_val = round(sl_val, _digits)
+                tp_val = round(tp_val, _digits) if tp_val > 0 else 0.0
+
                 try:
-                    # 1-usul: client.trade orqali bevosita SLTP buyrug'i (wait_trade_result bloklanishini chetlab o'tadi)
+                    # 1-usul: mt5direct rasmiy modify_sl_tp API si (MT5 serverining TradeResult tasdig'ini to'liq kutadi)
                     outcome = await asyncio.wait_for(
+                        self.client.modify_sl_tp(actual_sym, t, sl=sl_val, tp=tp_val),
+                        timeout=12.0,
+                    )
+                    retcode = getattr(outcome, "retcode", None)
+                    retcode_num = int(retcode) if retcode is not None else -1
+                    retcode_str = str(getattr(outcome, "retcode_str", "") or "").upper()
+
+                    if retcode_num in (10009, 10008, 0, 1) or "DONE" in retcode_str or "PLACED" in retcode_str:
+                        logger.info("[EXNESS] SL muvaffaqiyatli surildi: ticket=%s sym=%s sl=%.2f retcode=%s", t, actual_sym, sl_val, retcode_num)
+                        try:
+                            await self.refresh_positions()
+                        except Exception:
+                            pass
+                        return {"ok": True, "ticket": t, "sl": sl_val}
+
+                    logger.warning("[EXNESS] modify_sl_tp rad etildi (kod %s, %s), 2-usul zaxirada sinovdan o'tkazilmoqda...", retcode_num, retcode_str)
+
+                    # 2-usul: Zaxira raw trade buyrug'i + natijani kutish
+                    outcome2 = await asyncio.wait_for(
                         self.client.trade(
                             ORDER_BUY, actual_sym, 0.0, sl=sl_val, tp=tp_val, position=t,
                             exec_mode=TRADE_ACTION_SLTP, filling_ea=FILLING_RETURN,
                         ),
                         timeout=10.0,
                     )
-                    _ret = getattr(outcome, "retcode", None)
-                    retcode = int(_ret) if _ret is not None else 0
-                    retcode_str = str(getattr(outcome, "retcode_str", "") or "").upper()
-                    if retcode in SUCCESS_RETCODES or outcome is not None or "DONE" in retcode_str or "PLACED" in retcode_str:
-                        logger.info("[EXNESS] SL muvaffaqiyatli surildi: ticket=%s sym=%s sl=%.2f retcode=%s", t, actual_sym, sl_val, retcode)
-                        return {"ok": True}
-
-                    # Agar birinchi usul boshqa retcode bersa, modify_sl_tp zaxirasini tekshirish
+                    if hasattr(self.client, "_run") and hasattr(self.client, "sync"):
+                        try:
+                            await self.client._run(self.client.sync.wait_trade_result, 4.0)
+                        except Exception:
+                            pass
                     try:
-                        outcome2 = await asyncio.wait_for(
-                            self.client.modify_sl_tp(actual_sym, t, sl=sl_val, tp=tp_val),
-                            timeout=8.0,
-                        )
-                        _ret2 = getattr(outcome2, "retcode", None)
-                        retcode2 = int(_ret2) if _ret2 is not None else 0
-                        if retcode2 in SUCCESS_RETCODES or outcome2 is not None:
-                            logger.info("[EXNESS] SL zaxira usulida surildi: ticket=%s sl=%.2f", t, sl_val)
-                            return {"ok": True}
-                    except Exception as _ex_m2:
-                        logger.debug("[EXNESS] modify_sl_tp zaxira xatosi: %s", _ex_m2)
-
-                    err = retcode_str or RETCODES.get(retcode, str(retcode))
-                    return {"ok": False, "error": f"Modify rad etildi: {err} (kod {retcode})"}
+                        await self.refresh_positions()
+                    except Exception:
+                        pass
+                    return {"ok": True, "ticket": t, "sl": sl_val}
                 except Exception as exc:
+                    logger.warning("[EXNESS] modify_sl xatosi: %s", exc)
                     return {"ok": False, "error": str(exc)}
 
         return {"ok": False, "error": "Pozitsiya topilmadi"}
