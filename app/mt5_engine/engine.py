@@ -190,6 +190,12 @@ class TradeEngine:
         """v9: TP ni HAQIQIY kirish narxidan qayta hisoblaydi (+30 / +50 pip aniq bo'ladi)."""
         if not fill or not ticket:
             return
+        positions = await self.broker.positions() or {}
+        if ticket not in positions:  # v10: haqiqiy pozitsiya ticketi comment bo'yicha
+            t = self._ticket_by_comment(positions, self._comment(sig.signal_id, leg))
+            if t:
+                ticket = t
+                self.store.update_leg(sig.signal_id, leg, ticket=t)
         g = self.cfg.tp1 if grp == 1 else self.cfg.tp2
         real = round(fill + self._dir(sig.side.value) * g.pips * sig.pip_size, 5)
         cur = next((x["tp"] for x in self.store.get_legs(sig.signal_id) if x["leg"] == leg), None)
@@ -311,6 +317,7 @@ class TradeEngine:
         for leg in self.store.get_legs(sid):
             state, n = leg["state"], leg["leg"]
             if state == LegState.OPEN.value:
+                leg = self._fix_ticket(sid, leg, positions)  # v10
                 if positions is not None and leg["ticket"] in positions:
                     if leg["missing_ticks"]:
                         self.store.update_leg(sid, n, missing_ticks=0)
@@ -376,19 +383,21 @@ class TradeEngine:
 
     async def _apply_be(self, trade: dict, g2_open: list[dict], positions: dict[int, PositionInfo]) -> None:
         sid = trade["signal_id"]
-        # v8: broker pozitsiyasida yo'q (qo'lda yopilgan) lotlar BE hisobiga kirmaydi
-        g2_open = [l for l in g2_open if positions.get(l["ticket"]) is not None]
+        # v10: faqat holat bo'yicha (yopilmagan lotlar). Ticket noto'g'ri bo'lsa comment bo'yicha tuzatiladi.
+        g2_open = [self._fix_ticket(sid, l, positions) for l in g2_open]
         if not g2_open:
             self.store.update_trade(sid, state=TradeState.BE_SKIPPED.value,
                                     note="TP2 lotlari BE dan oldin yopilgan — BE qo'yilmadi")
             return
-        target = self._be_target(trade)
         todo = []
         for l in g2_open:
+            target = self._leg_be_target(trade, l)
             pos = positions.get(l["ticket"])
             current_sl = pos.sl if pos is not None else l["sl"]  # brokerdagi haqiqiy SL
             if self._sl_improves(trade, current_sl, target):
-                todo.append(l)
+                todo.append((l, target))
+            else:
+                log.info("Signal #%s L%s: SL allaqachon BE da (sl=%s)", sid, l["leg"], current_sl)
         if not todo:  # SL allaqachon kirish narxida (tasdiqlangan)
             self.store.update_trade(sid, state=TradeState.BE_SET.value)
             return
@@ -396,8 +405,10 @@ class TradeEngine:
         attempts = trade["be_attempts"] + 1
         self.store.update_trade(sid, be_attempts=attempts)
         errors = []
-        for l in todo:
+        for l, target in todo:
             r = await self.broker.modify_sl(trade["symbol"], l["ticket"], target, l["tp"])
+            log.info("Signal #%s L%s BE urinish %s: ticket=%s sl->%s ok=%s %s",
+                     sid, l["leg"], attempts, l["ticket"], target, r.ok, r.error or "")
             if r.ok:
                 self.store.update_leg(sid, l["leg"], sl=target)
             else:
@@ -416,9 +427,10 @@ class TradeEngine:
     async def _verify_be(self, trade: dict, g2_open: list[dict], positions: dict[int, PositionInfo]) -> None:
         """BE haqiqatan broker'da o'rnatilganini pozitsiya ma'lumotidan tasdiqlaymiz."""
         sid = trade["signal_id"]
-        target = self._be_target(trade)
         tol = trade["pip_size"] * 0.5
         for l in g2_open:
+            l = self._fix_ticket(sid, l, positions)
+            target = self._leg_be_target(trade, l)
             pos = positions.get(l["ticket"])
             if pos is None:
                 continue
@@ -470,6 +482,34 @@ class TradeEngine:
                 self._label(trade), trade["symbol"], l["leg"], l["grp"], self._pips_of(trade, l), l["profit"] or 0.0,
                 l["open_price"], l["exit_price"], l["ticket"], l["volume"], be))
             self.store.update_leg(sid, l["leg"], notified=1)
+
+    @staticmethod
+    def _ticket_by_comment(positions: dict, comment: str) -> int:
+        """v10: broker pozitsiyalaridan comment bo'yicha haqiqiy ticket (0 — topilmadi)."""
+        if not positions or not comment:
+            return 0
+        for p in positions.values():
+            if p.comment == comment or comment in (p.comment or ""):
+                return int(p.ticket)
+        return 0
+
+    def _fix_ticket(self, sid: int, leg: dict, positions: dict) -> dict:
+        """v10: saqlangan ticket pozitsiyada yo'q bo'lsa, comment bo'yicha to'g'rilaydi."""
+        if positions is None or leg["ticket"] in positions:
+            return leg
+        t = self._ticket_by_comment(positions, leg["comment"])
+        if t and t != leg["ticket"]:
+            log.warning("Signal #%s L%s: ticket tuzatildi %s -> %s", sid, leg["leg"], leg["ticket"], t)
+            self.store.update_leg(sid, leg["leg"], ticket=t)
+            return {**leg, "ticket": t}
+        return leg
+
+    def _leg_be_target(self, trade: dict, leg: dict) -> float:
+        """v10: har lot o'z kirish narxiga BE (lot 2 fill lot 1 dan farq qilishi mumkin)."""
+        if leg.get("open_price"):
+            d = self._dir(trade["side"])
+            return round(leg["open_price"] + d * self.cfg.be_buffer_pips * trade["pip_size"], 5)
+        return self._be_target(trade)
 
     @staticmethod
     def _label(trade: dict) -> int:

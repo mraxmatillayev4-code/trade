@@ -432,3 +432,19 @@ def test_v9_tp_is_from_real_fill_price():
         assert abs(l["tp"] - want) < 1e-6, (l["leg"], l["tp"], want)
     t = s.get_trade(1)
     assert abs(t["tp1"] - legs_of(s, 1)[1]["tp"]) < 1e-6 and abs(t["tp2"] - legs_of(s, 1)[2]["tp"]) < 1e-6
+
+
+def test_v10_be_works_even_when_stored_ticket_is_wrong():
+    b, s, e, msgs = make()
+    run(e.open_signal(sig(sid=1, entry=3000.0)))
+    real = {l["leg"]: l["ticket"] for l in s.get_legs(1)}
+    # saqlangan lot 2 ticketi noto'g'ri (deal ticket kabi) — BE shunga qaramay ishlashi kerak
+    s.update_leg(1, 2, ticket=987654)
+    b.tp_hit(real[1])
+    run(e.tick())
+    run(e.tick())
+    lot2 = b.positions_map[real[2]]
+    assert abs(lot2.sl - legs_of(s, 1)[2]["open_price"]) < 1e-6, (lot2.sl, msgs)
+    assert s.get_trade(1)["state"] == TradeState.BE_SET.value
+    assert legs_of(s, 1)[2]["ticket"] == real[2]
+    assert any("Breakeven (zararsiz" in m for m in msgs), msgs
