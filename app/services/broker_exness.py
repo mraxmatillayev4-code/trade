@@ -822,7 +822,7 @@ class ExnessDirectBridge:
 
     async def modify_sl(self, symbol: str, comment: str = "",
                         lot: float = 0.0, sl: float = 0.0,
-                        ticket: int = 0) -> dict:
+                        ticket: int = 0, tp: float = 0.0) -> dict:
         """Ochiq pozitsiyaning Stop-Loss darajasini o'zgartirish (masalan Lot2 ni Breakeven ga o'tkazish)."""
         if not await self.ensure_connected():
             return {"ok": False, "error": "Aloqa yo'q"}
@@ -865,6 +865,8 @@ class ExnessDirectBridge:
                 t = int(p["ticket"])
                 actual_sym = self.resolve_symbol(str(p.get("symbol") or symbol or "XAUUSD"))
                 tp_val = float(p.get("tp") or 0.0)
+                if tp and tp > 0:  # v9: TP ni aniq belgilash (haqiqiy kirishdan hisoblangan)
+                    tp_val = float(tp)
                 sl_val = float(sl or 0.0)
 
                 # Simvol aniqligiga (digits) moslab yaxlitlash

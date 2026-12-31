@@ -184,6 +184,27 @@ class TradeEngine:
 
         self.store.update_leg(sid, leg, state=LegState.OPEN.value, ticket=ticket,
                               open_price=r.price or None, sl=sig.sl, tp=tp, missing_ticks=0)
+        await self._retarget_tp(sig, leg, grp, ticket, r.price)
+
+    async def _retarget_tp(self, sig: SignalSpec, leg: int, grp: int, ticket: int, fill: float) -> None:
+        """v9: TP ni HAQIQIY kirish narxidan qayta hisoblaydi (+30 / +50 pip aniq bo'ladi)."""
+        if not fill or not ticket:
+            return
+        g = self.cfg.tp1 if grp == 1 else self.cfg.tp2
+        real = round(fill + self._dir(sig.side.value) * g.pips * sig.pip_size, 5)
+        cur = next((x["tp"] for x in self.store.get_legs(sig.signal_id) if x["leg"] == leg), None)
+        if cur is not None and abs(real - cur) < sig.pip_size * 0.5:
+            return
+        r = await self.broker.modify_sl(sig.symbol, ticket, sig.sl, real)
+        if r.ok:
+            self.store.update_leg(sig.signal_id, leg, tp=real)
+        else:
+            log.warning("Signal #%s L%s: TP qayta hisoblanmadi (%s) — rejadagi TP qoldi", sig.signal_id, leg, r.error)
+        # bitim darajasidagi TP1/TP2 — birinchi lotlardan
+        legs = self.store.get_legs(sig.signal_id)
+        tp1 = next((x["tp"] for x in legs if x["grp"] == 1), None)
+        tp2 = next((x["tp"] for x in legs if x["grp"] == 2), None)
+        self.store.update_trade(sig.signal_id, tp1=tp1, tp2=tp2)
 
     async def _protect(self, sig: SignalSpec, leg: int, grp: int, volume: float,
                        ticket: int, tp: float, price: float) -> None:

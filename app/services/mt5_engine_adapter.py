@@ -82,7 +82,7 @@ class ExnessBridgeBroker:
         return None
 
     async def modify_sl(self, symbol, ticket, sl, tp) -> OrderResult:
-        res = await self._b.modify_sl(symbol, sl=sl, ticket=ticket)
+        res = await self._b.modify_sl(symbol, sl=sl, ticket=ticket, tp=tp or 0.0)
         return OrderResult(ok=bool(res.get("ok")), error=str(res.get("error") or ""))
 
     async def close(self, symbol, ticket, volume, side) -> OrderResult:

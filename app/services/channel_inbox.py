@@ -2572,6 +2572,7 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                     signal.entry = _e
                     signal.entry_low = signal.entry_high = _e
                     signal.entry_status = "FILLED"
+                    signal.entry_note = f"MT5 da ochildi: {_e:,.2f}"  # v9: bitta, haqiqiy narx
                     if exec_res.get("tp1"):
                         signal.tp1 = float(exec_res["tp1"])
                     if exec_res.get("tp2"):

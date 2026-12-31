@@ -29,8 +29,10 @@ class FakeBridge:
     async def positions(self):
         return [dict(p) for p in self.pos.values()]
 
-    async def modify_sl(self, symbol, comment="", lot=0.0, sl=0.0, ticket=0):
+    async def modify_sl(self, symbol, comment="", lot=0.0, sl=0.0, ticket=0, tp=0.0):
         self.pos[ticket]["sl"] = sl
+        if tp:
+            self.pos[ticket]["tp"] = tp
         return {"ok": True}
 
     async def close_position(self, ticket, symbol, pos_type, lot=None):

@@ -421,3 +421,14 @@ def test_v8_manual_lot2_no_false_be_and_channel_number():
     assert "QO'LDA" in finals[0] and "TP1 + QO'LDA" in finals[0], finals[0]
     assert not any("№1 " in m or "SIGNAL №1 " in m for m in msgs)
     assert legs_of(s, 1)[1]["ticket"] == legs[1]["ticket"]
+
+
+def test_v9_tp_is_from_real_fill_price():
+    b, s, e, msgs = make()
+    run(e.open_signal(sig(sid=1, entry=3000.0)))
+    for l in s.get_legs(1):
+        fill = l["open_price"]
+        want = round(fill + (30 if l["grp"] == 1 else 50) * 0.1, 5)
+        assert abs(l["tp"] - want) < 1e-6, (l["leg"], l["tp"], want)
+    t = s.get_trade(1)
+    assert abs(t["tp1"] - legs_of(s, 1)[1]["tp"]) < 1e-6 and abs(t["tp2"] - legs_of(s, 1)[2]["tp"]) < 1e-6
