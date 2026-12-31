@@ -200,15 +200,16 @@ def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[boo
             return True, px
         return False, 0.0
 
-    # 2-sonli zona:
+    # 2-sonli zona (oltin uchun 1.20$ / 12 pip tolerantlik, tezkor kirish kafolati):
+    _tol = 1.20 if lo > 500 else 0.50
     if d == "BUY":
-        if (lo - 0.50) <= px <= (hi + 0.50):
+        if (lo - _tol) <= px <= (hi + _tol):
             return True, px
     elif d == "SELL":
-        if (lo - 0.50) <= px <= (hi + 0.50):
+        if (lo - _tol) <= px <= (hi + _tol):
             return True, px
     else:
-        if lo <= px <= hi:
+        if (lo - _tol) <= px <= (hi + _tol):
             return True, px
     return False, 0.0
 

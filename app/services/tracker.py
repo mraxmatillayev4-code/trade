@@ -409,12 +409,17 @@ class SignalTracker:
                 pass
             await session.commit()
             logger.info("[TRACKER] #%s KIRDI %.2f (reja %.2f)", signal.id, fill, before)
-            # pozitsiyalar endi ochiladi (har bir hisobga alohida, risk % bo'yicha)
+            # v234: MT5 Exness to'g'ridan-to'g'ri ijrosi (KIRDI holatida zudlik bilan ochish)
             n_open = 0
             try:
-                from app.services.channel_inbox import _users_for_signal
-                users = await _users_for_signal(session, self._settings)
-                n_open = await self._paper.open_for_signal(session, signal, users)
+                from app.services.exness_trader import ExnessTrader
+                if await ExnessTrader.is_exness_active(session):
+                    ex_res = await ExnessTrader.execute_signal(session, signal, notifier=notifier)
+                    logger.info("[TRACKER] ExnessTrader KIRDI ijrosi (#%s): %s", signal.id, ex_res)
+                else:
+                    from app.services.channel_inbox import _users_for_signal
+                    users = await _users_for_signal(session, self._settings)
+                    n_open = await self._paper.open_for_signal(session, signal, users)
             except Exception as exc:  # noqa: BLE001
                 logger.error("[TRACKER] kirishda ochish: %s", exc)
             if notifier:

@@ -259,7 +259,10 @@ class ExnessTrader:
             # 4. Telegram orqali rasmiy interaktiv signal kartasini yuborish
             if notifier:
                 try:
-                    await notifier(signal)
+                    if callable(notifier):
+                        await notifier(signal)
+                    elif hasattr(notifier, "send_signal"):
+                        await notifier.send_signal(signal)
                 except Exception as notif_err:
                     logger.warning("[EX-TRADER] Notifier xatosi: %s", notif_err)
 
