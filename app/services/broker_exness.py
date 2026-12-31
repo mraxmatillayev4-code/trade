@@ -537,20 +537,128 @@ class ExnessDirectBridge:
         logger.info("[EXNESS] Buyurtma yuborilmoqda: %s %s %.2f lot (sl=%.2f, tp=%.2f, comm=%s)",
                     actual_sym, "BUY" if is_buy else "SELL", lot_val, sl_val, tp_val, comm)
 
+        # Joriy jonli narxni olish (slippage va requote larni oldini olish uchun)
+        current_px = 0.0
         try:
-            if is_buy:
-                outcome = await asyncio.wait_for(
-                    self.client.buy(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
-                    timeout=20.0,
+            px_info = await asyncio.wait_for(self.get_price(actual_sym), timeout=3.0)
+            if px_info and px_info.get("price"):
+                current_px = float(px_info.get("ask" if is_buy else "bid") or px_info.get("price") or 0.0)
+        except Exception:
+            pass
+
+        order_type = 0 if is_buy else 1  # ORDER_BUY=0, ORDER_SELL=1
+        outcome = None
+
+        # 1-yo'l: Exness uchun moslashuvchan filling rejimlari bilan sinash (IOC -> RETURN -> FOK)
+        # Exness da Market Execution hisoblarda birinchi o'rinda FILLING_IOC (1) qabul qilinadi
+        for filling_mode in (1, 2, 0):  # FILLING_IOC=1, FILLING_RETURN=2, FILLING_FOK=0
+            try:
+                ack = await asyncio.wait_for(
+                    self.client.trade(
+                        order_type, actual_sym, lot_val, price=current_px,
+                        sl=sl_val, tp=tp_val, comment=comm,
+                        exec_mode=3, filling_ea=filling_mode, deviation=50,  # EXEC_MARKET=3
+                    ),
+                    timeout=7.0,
                 )
-            else:
-                outcome = await asyncio.wait_for(
-                    self.client.sell(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
-                    timeout=20.0,
+                if ack and getattr(ack, "retcode", -1) == 0:
+                    try:
+                        outcome = await asyncio.wait_for(self.client.wait_trade_result(timeout=6.0), timeout=6.0)
+                    except Exception:
+                        outcome = None
+                    if outcome is not None:
+                        break
+                elif ack and getattr(ack, "retcode", -1) in SUCCESS_RETCODES:
+                    outcome = ack
+                    break
+                elif ack and getattr(ack, "retcode", -1) not in (10030, 10016, -1):
+                    # No money, market closed kabi qat'iy rad javoblari
+                    outcome = ack
+                    break
+            except Exception as exc:
+                logger.debug("[EXNESS] filling=%s trade xatosi: %s", filling_mode, exc)
+
+        # 2-yo'l: Standart client.buy / client.sell fallback (agar yuqorisi javobsiz qolgan bo'lsa)
+        if outcome is None:
+            try:
+                if is_buy:
+                    outcome = await asyncio.wait_for(
+                        self.client.buy(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
+                        timeout=8.0,
+                    )
+                else:
+                    outcome = await asyncio.wait_for(
+                        self.client.sell(actual_sym, lot_val, sl=sl_val, tp=tp_val, comment=comm),
+                        timeout=8.0,
+                    )
+            except Exception as exc:
+                logger.debug("[EXNESS] client.buy/sell fallback: %s", exc)
+
+        # 3-yo'l: Exness Market Execution (SYMBOL_TRADE_EXECUTION_MARKET) hisoblarida
+        # SL/TP buyurtma ochishda emas, ochilgandan keyin modify qilinishi shart!
+        # Agar outcome hali ham yo'q bo'lsa, SL/TP siz ochib, keyin SL/TP qo'yamiz:
+        if outcome is None:
+            try:
+                ack_raw = await asyncio.wait_for(
+                    self.client.trade(
+                        order_type, actual_sym, lot_val, price=current_px,
+                        sl=0.0, tp=0.0, comment=comm,
+                        exec_mode=3, filling_ea=1, deviation=50,
+                    ),
+                    timeout=7.0,
                 )
-        except Exception as exc:
-            logger.warning("[EXNESS] buyurtma xatosi: %s", exc)
-            return {"ok": False, "error": f"Ulanish uzildi: {exc}"}
+                if ack_raw and getattr(ack_raw, "retcode", -1) == 0:
+                    try:
+                        outcome = await asyncio.wait_for(self.client.wait_trade_result(timeout=6.0), timeout=6.0)
+                    except Exception:
+                        outcome = None
+                elif ack_raw:
+                    outcome = ack_raw
+            except Exception as exc:
+                logger.debug("[EXNESS] raw market without sltp: %s", exc)
+
+        # 4-yo'l: Agar trade_result kechikkan bo'lsa, MT5 ochiq pozitsiyalarini bevosita tekshiramiz!
+        # Ba'zan MT5 server deal ni ochadi, lekin WebSocket push kechikadi.
+        ticket = 0
+        price = 0.0
+        if outcome is not None:
+            retcode = int(getattr(outcome, "retcode", -1))
+            retcode_str = getattr(outcome, "retcode_str", "") or RETCODES.get(retcode, str(retcode))
+            if retcode in SUCCESS_RETCODES:
+                ticket = int(getattr(outcome, "deal", 0) or getattr(outcome, "order", 0) or 0)
+                price = float(getattr(outcome, "price", 0.0) or 0.0)
+
+        if ticket <= 0:
+            # Pozitsiyalarni qayta so'rab tekshiramiz
+            try:
+                live_poss = await self.refresh_positions()
+                if live_poss:
+                    for p in live_poss:
+                        p_comm = str(p.get("comment") or "")
+                        p_sym = str(p.get("symbol") or "")
+                        if comm and comm in p_comm:
+                            ticket = int(p.get("ticket") or 0)
+                            price = float(p.get("price") or p.get("price_open") or current_px)
+                            break
+                        elif actual_sym in p_sym and not p_comm and (is_buy == (p.get("type") == "BUY")):
+                            ticket = int(p.get("ticket") or 0)
+                            price = float(p.get("price") or p.get("price_open") or current_px)
+                            break
+            except Exception:
+                pass
+
+        if ticket > 0:
+            logger.info("[EXNESS] Bitim muvaffaqiyatli ochildi: ticket=%s price=%.2f", ticket, price)
+            # Agar SL yoki TP bo'lsa va pozitsiyada hali o'rnatilmagan bo'lsa, zudlik bilan modify qilamiz
+            if sl_val > 0 or tp_val > 0:
+                try:
+                    await asyncio.wait_for(
+                        self.client.modify_sl_tp(actual_sym, ticket, sl=sl_val, tp=tp_val),
+                        timeout=5.0,
+                    )
+                except Exception as mod_err:
+                    logger.debug("[EXNESS] modify_sl_tp post-open: %s", mod_err)
+            return {"ok": True, "ticket": ticket, "price": price}
 
         if outcome is None:
             return {"ok": False, "error": "Brokerdan javob kelmadi (timeout)"}
