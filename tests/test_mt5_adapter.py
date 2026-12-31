@@ -102,3 +102,14 @@ def test_engine_price_fail_notifies_mt5_ochilmadi():
     assert res["ok"] is False
     assert any("MT5 OCHILMADI" in m for m in msgs), msgs
     assert not any("BAJARILDI" in m for m in msgs)
+
+
+def test_mark_failed_is_method_of_exness_trader():
+    # AST tekshiruvi: import qilmasdan (sqlalchemy kerak emas) mark_failed klass ichida ekanini tasdiqlaydi
+    import ast
+    path = os.path.join(os.path.dirname(__file__), "..", "app", "services", "exness_trader.py")
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ExnessTrader")
+    names = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assert "mark_failed" in names
+    assert not any(isinstance(n, ast.AsyncFunctionDef) and n.name == "mark_failed" for n in tree.body)

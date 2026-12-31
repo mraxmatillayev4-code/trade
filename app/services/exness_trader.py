@@ -36,13 +36,6 @@ def exness_owned(cfg) -> bool:
         return False
 
 
-async def mark_failed(session, signal, reason: str) -> None:
-    """Signalga 'MT5 ochilmadi' belgisini qo'yadi (KIRISH BAJARILDI deb yozilmasin)."""
-    try:
-        signal.entry_note = ("MT5 ochilmadi: " + str(reason))[:96]
-        await session.commit()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[EX-ENGINE] mark_failed: %s", exc)
 _ENGINE_CACHE: dict[str, Any] = {"key": None, "engine": None, "store": None}
 
 
@@ -90,6 +83,15 @@ def _spec_from_signal(signal) -> SignalSpec:
 
 class ExnessTrader:
     """Eski interfeys: channel_inbox / tracker / bot handlers shu metodlarni chaqiradi."""
+
+    @staticmethod
+    async def mark_failed(session, signal, reason: str) -> None:
+        """Signalga 'MT5 ochilmadi' belgisini qo'yadi (KIRISH BAJARILDI deb yozilmasin)."""
+        try:
+            signal.entry_note = ("MT5 ochilmadi: " + str(reason))[:96]
+            await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[EX-ENGINE] mark_failed: %s", exc)
 
     @staticmethod
     async def is_exness_active(session) -> bool:

@@ -96,6 +96,9 @@ class ExnessBridgeBroker:
     async def price(self, symbol, side) -> Optional[float]:
         px = await self._b.get_price(symbol)
         if not px:
+            import logging
+            logging.getLogger("mt5_engine_adapter").warning(
+                "[EXNESS] narx olinmadi: symbol=%s ulangan=%s", symbol, getattr(self._b, "is_connected", None))
             return None
         v = px.get("ask") if side == Side.BUY else px.get("bid")
         return float(v or px.get("price") or 0.0) or None
