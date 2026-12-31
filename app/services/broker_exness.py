@@ -153,6 +153,9 @@ class ExnessDirectBridge:
     async def connect(self) -> bool:
         """Exness serveriga ulanish va tizimga kirish."""
         async with self._lock:
+            # v232: Agar boshqa coroutine ulanib bo'lgan bo'lsa — mavjud aloqani uzmaymiz!
+            if self.client is not None and getattr(self.client, "is_connected", False):
+                return True
             try:
                 if self.client is not None:
                     try:
@@ -184,7 +187,7 @@ class ExnessDirectBridge:
 
     async def ensure_connected(self) -> bool:
         """Aloqa uzilgan bo'lsa qayta tiklaydi."""
-        if self.client and self.client.is_connected:
+        if self.client and getattr(self.client, "is_connected", False):
             now = time.time()
             if now - self._last_ping > 60.0:
                 try:
@@ -195,7 +198,13 @@ class ExnessDirectBridge:
                     logger.warning("[EXNESS] Ping ishlamadi, qayta ulanmoqda...")
             else:
                 return True
-        return await self.connect()
+        # v232: 3 marta qayta urinish
+        for attempt in range(3):
+            if await self.connect():
+                return True
+            if attempt < 2:
+                await asyncio.sleep(1.0)
+        return False
 
     def resolve_symbol(self, symbol: str) -> str:
         """Exness hisobidagi simvol suffiksini (m, c, +, .a) avtomatik aniqlash."""

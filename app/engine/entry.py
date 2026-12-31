@@ -202,13 +202,10 @@ def zone_hit(direction: str, low: float, high: float, price: float) -> tuple[boo
 
     # 2-sonli zona:
     if d == "BUY":
-        # v140: 1.50$ (15 pip) adolatli spred va tebranish buferi.
-        # Masalan zona 3672-3677 bo'lganda, narx 3678.30 bo'lsa kiradi (+120 pip foydani boy bermaydi).
-        # Lekin 3699 > 3697 kabi uzoq quvish bo'lmaydi (hi + 1.50 dan balandda kirmaydi).
-        if (lo - 0.50) <= px <= (hi + 1.50):
+        if (lo - 0.50) <= px <= (hi + 0.50):
             return True, px
     elif d == "SELL":
-        if (lo - 1.50) <= px <= (hi + 0.50):
+        if (lo - 0.50) <= px <= (hi + 0.50):
             return True, px
     else:
         if lo <= px <= hi:

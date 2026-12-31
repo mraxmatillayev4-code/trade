@@ -2564,7 +2564,15 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
 
     if _is_ex_direct:
         _bridge = _fresh_bridge(_bcfg_direct)
-        if _bridge and await _bridge.ensure_connected():
+        _conn_ok = False
+        if _bridge:
+            for _c_try in range(3):
+                if await _bridge.ensure_connected():
+                    _conn_ok = True
+                    break
+                await asyncio.sleep(1.0)
+
+        if _conn_ok and _bridge:
             _sym_actual = _bridge.resolve_symbol(symbol)
             _side_str = str(direction.value).upper()
             _sl_f = float(signal.sl or 0.0)
@@ -2580,7 +2588,6 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
 
             _opened_tickets: list[int] = []
             _open_prices: list[float] = []
-            _last_err: str = ""
 
             # 1. Lot 1 ochish (_p1_c ta lot)
             for _i in range(_p1_c):
@@ -2592,8 +2599,6 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                     _p = float(res1.get("price") or 0.0)
                     if _p > 0:
                         _open_prices.append(_p)
-                else:
-                    _last_err = str(res1.get("error") or "")
 
             # 2. Lot 2 ochish (_p2_c ta lot)
             for _i in range(_p2_c):
@@ -2605,8 +2610,6 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                     _p = float(res2.get("price") or 0.0)
                     if _p > 0:
                         _open_prices.append(_p)
-                else:
-                    _last_err = str(res2.get("error") or "")
 
             if _opened_tickets:
                 # MT5 da bitimlar haqiqatan ochildi!
@@ -2633,22 +2636,13 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
                 logger.info("[CH] MT5 da %d ta lot ochildi (tickets: %s). Rasmiy signal kartasi yuborilmoqda.",
                             len(_opened_tickets), _opened_tickets)
 
-                # v231: Rasmiy signal kartasini barcha interaktiv tugmalari bilan yuborish (1-rasmdagi kabi!)
+                # v232: Rasmiy signal kartasini barcha interaktiv tugmalari bilan yuborish (1-rasmdagi kabi!)
                 await _notify(signal)
                 return "ok"
-            else:
-                # MT5 rad etdi!
-                _err_msg = _last_err or "Broker buyurtmani qabul qilmadi"
-                signal.is_active = False
-                await session.commit()
-                await tell_admin(
-                    f"❌ <b>SIGNAL EXNESS MT5 DA OCHILMADI!</b>\n"
-                    f"━━━━━━━━━━━━━━━━\n"
-                    f"📢 <b>Signal:</b> {_side_str} <b>{symbol}</b> (Manba: {_esc(src)})\n"
-                    f"📌 <b>Broker rad etish sababi:</b> <b>{_err_msg}</b>\n"
-                    f"⚠️ <i>MT5 da savdo ochilmagani sababli hech qanday soxta 'KIRISH BAJARILDI' xabari berilmadi.</i>"
-                )
-                return "broker_rejected"
+
+        # v232: To'g'ridan-to'g'ri ochish ulanishi vaqtinchalik bo'lsa — signalni rad etmaymiz!
+        # Zaxira broker navbatiga qo'yiladi va fon tsikli (broker_exness_exec) ulanishi bilan ochadi.
+        logger.warning("[CH] Direct MT5 ulanish kechikdi, buyurtma zaxira broker navbatiga yo'naltirildi.")
 
     if _paper is not None:
         try:
