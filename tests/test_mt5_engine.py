@@ -363,7 +363,7 @@ def test_tp_leg_sends_receipt_immediately_even_when_positions_unreadable():
     b.tp_hit(legs_of(s, 1)[1]["ticket"])
     b.connected = False          # pozitsiya o'qilmayapti
     run(e.tick())
-    assert any("Lot 1 (TP1)" in m and "TP da yopildi" in m and "MT5 ticket" in m for m in msgs), msgs
+    assert any("Lot 1 TP1 da yopildi" in m and "Real Exness MT5 kvitansiyasi" in m and "#" in m for m in msgs), msgs
     b.connected = True
     run(e.tick())
     assert s.get_trade(1)["state"] == TradeState.BE_SET.value
@@ -375,3 +375,25 @@ def test_comment_has_unique_token_when_enabled():
     comments = sorted(p.comment for p in b.positions_map.values())
     assert len(comments) == 2
     assert all(c.startswith("SINO-1-") and c.endswith(("-L1", "-L2")) and len(c) <= 31 for c in comments), comments
+
+
+def test_v7_no_open_card_no_noise_single_final_card_with_receipt():
+    b, s, e, msgs = make()
+    run(e.open_signal(sig()))
+    assert not any("holat=" in m or "Signal #1 ·" in m for m in msgs), msgs   # ochilish kartasi yo'q
+    legs = legs_of(s, 1)
+    b.tp_hit(legs[1]["ticket"])
+    run(e.tick())
+    tp_cards = [m for m in msgs if "Lot 1 TP1 da yopildi" in m]
+    assert len(tp_cards) == 1, msgs
+    assert "Breakeven" in tp_cards[0] and "Real Exness MT5 kvitansiyasi" in tp_cards[0]   # BE TP kartasi ichida
+    b.tp_hit(legs[2]["ticket"])
+    run(e.tick())
+    run(e.tick())
+    finals = [m for m in msgs if "SIGNAL №1 —" in m]
+    assert len(finals) == 1, msgs
+    f = finals[0]
+    assert "Real Exness MT5 kvitansiyasi" in f and "Natija:" in f and "+80 pip" in f
+    assert "Lot 1: +30p" in f and "Lot 2: +50p" in f                       # har lot alohida, jami yig'indi
+    assert not any("yopilish tarixi topilmadi" in m for m in msgs)
+    assert not any("boshqa sabab" in m for m in msgs)

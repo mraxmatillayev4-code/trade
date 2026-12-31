@@ -144,7 +144,10 @@ class ExnessTrader:
             return {"ok": True, "already_executed": True}
         if res.get("ok"):
             _PROCESSED_SIGNALS.add(int(signal.id))
-            return {"ok": True, "state": res.get("state")}
+            # v7: kartada MT5 haqiqiy kirish narxi va TP lari ko'rinsin
+            t = engine.store.get_trade(int(signal.id)) or {}
+            return {"ok": True, "state": res.get("state"), "entry": t.get("entry"),
+                    "tp1": t.get("tp1"), "tp2": t.get("tp2")}
         return {"ok": False, "reason": res.get("reason") or res.get("state") or "failed"}
 
     @classmethod

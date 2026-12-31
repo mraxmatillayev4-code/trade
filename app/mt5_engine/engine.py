@@ -142,8 +142,8 @@ class TradeEngine:
 
         entry = next((l["open_price"] for l in legs if l["open_price"]), None)
         self.store.update_trade(sid, state=new_state.value, entry=entry)
-        await self._say(cards.open_card(sid, sig.symbol, sig.side.value, entry, sig.sl,
-                                        [dict(l) for l in legs]))
+        # v7: ochilish kartasi yo'q — kanal kartasi bilan dublikat bo'lmasin
+        log.info("Signal #%s ochildi: holat=%s kirish=%s", sid, new_state.value, entry)
         return {"ok": new_state != TradeState.FAILED, "state": new_state.value}
 
     async def _fail(self, sid: int, why: str) -> dict:
@@ -273,6 +273,9 @@ class TradeEngine:
         elif trade["state"] == TradeState.BE_SET.value:
             await self._verify_be(trade, g2_open, positions)
 
+        # B2. TP1 lot kartasi: MT5 kvitansiyasi + BE holati bitta kartada
+        await self._send_tp_cards(sid)
+
         # C. Yakuniy natija
         legs_now = self.store.get_legs(sid)
         states = [l["state"] for l in legs_now]
@@ -304,7 +307,7 @@ class TradeEngine:
                     self.store.update_leg(sid, n, missing_ticks=missing)
                 elif missing >= self.cfg.missing_grace_ticks * 4:
                     self.store.update_leg(sid, n, state=LegState.UNKNOWN.value)
-                    await self._say(f"🛑 Signal #{sid} L{n} (#{leg['ticket']}): yopilish tarixi topilmadi")
+                    log.warning("Signal #%s L%s (#%s): yopilish tarixi topilmadi", sid, n, leg["ticket"])
                 else:
                     self.store.update_leg(sid, n, missing_ticks=missing)
             elif state == LegState.UNKNOWN.value:
@@ -316,18 +319,9 @@ class TradeEngine:
                     await self._store_closed_notify(sid, n, found)
 
     async def _store_closed_notify(self, sid: int, leg: int, info: ClosedInfo) -> None:
-        """v6: lot yopilishi — MT5 kvitansiya kartochkasi (sabab, foyda, pip, ticket)."""
+        """v7: lot yopilishi faqat saqlanadi. Kartalar _send_tp_cards va _say_receipt da."""
         self._store_closed(sid, leg, info)
-        trade = self.store.get_trade(sid)
-        l = next((x for x in self.store.get_legs(sid) if x["leg"] == leg), None)
-        if l is None:
-            return
-        try:
-            pips = self._pips_of(trade, l)
-        except Exception:  # noqa: BLE001
-            pips = 0.0
-        await self._say(cards.leg_close_card(sid, leg, l["grp"], info.reason, info.profit,
-                                             pips, info.exit_price, l["ticket"]))
+        log.info("Signal #%s L%s yopildi: sabab=%s foyda=%.2f", sid, leg, info.reason, info.profit)
 
     def _store_closed(self, sid: int, leg: int, info: ClosedInfo) -> None:
         self.store.update_leg(sid, leg, state=LegState.CLOSED.value, exit_price=info.exit_price,
@@ -372,7 +366,7 @@ class TradeEngine:
 
         if not errors:
             self.store.update_trade(sid, state=TradeState.BE_SET.value)
-            await self._say(cards.be_card(sid, target, [l["ticket"] for l in todo]))
+            pass  # v7: BE haqida alohida karta yo'q — TP kartasi ichida ko'rsatiladi
         elif attempts >= self.cfg.modify_max_attempts:
             self.store.update_trade(sid, state=TradeState.NEEDS_REVIEW.value,
                                     note=f"BE {attempts} marta bajarilmadi: {errors}")
@@ -415,14 +409,69 @@ class TradeEngine:
         self.store.update_trade(sid, state=TradeState.CLOSED.value, outcome=outcome.value,
                                 net_profit=round(net, 2), pips=round(pips, 1))
 
+    async def _send_tp_cards(self, sid: int) -> None:
+        """v7: TP1 lot yopilganda BIR karta: natija + MT5 kvitansiyasi + BE holati. Har lot uchun bir marta."""
+        trade = self.store.get_trade(sid)
+        legs = self.store.get_legs(sid)
+        g2_open = any(x["grp"] == 2 and x["state"] == LegState.OPEN.value for x in legs)
+        for l in legs:
+            if l["grp"] != 1 or l["state"] != LegState.CLOSED.value or l["notified"]:
+                continue
+            if not self._is_tp_hit(trade, l):
+                continue
+            be = None
+            if self.cfg.be_enabled and g2_open and trade["entry"] is not None:
+                st = trade["state"]
+                status = ("ok" if st == TradeState.BE_SET.value
+                          else "failed" if st == TradeState.NEEDS_REVIEW.value else "pending")
+                be = {"status": status, "target": self._be_target(trade)}
+            await self._say(cards.tp_card(
+                sid, trade["symbol"], l["leg"], l["grp"], self._pips_of(trade, l), l["profit"] or 0.0,
+                l["open_price"], l["exit_price"], l["ticket"], l["volume"], be))
+            self.store.update_leg(sid, l["leg"], notified=1)
+
+    def _leg_reason(self, trade: dict, leg: dict) -> str:
+        r = leg["close_reason"]
+        if r == "TP":
+            return f"TP{leg['grp']}"
+        if r == "SL":
+            if leg["grp"] == 2 and self._is_be_exit(trade, leg):
+                return "BE"
+            return "STOP LOSS"
+        if r == "MANUAL":
+            return "QO'LDA"
+        return "BOSHQA"
+
+    def _is_be_exit(self, trade: dict, leg: dict) -> bool:
+        if trade["entry"] is None or leg["exit_price"] is None:
+            return False
+        return abs(leg["exit_price"] - trade["entry"]) <= 3 * trade["pip_size"]
+
     async def _say_receipt(self, sid: int) -> None:
+        """v7: yakuniy karta — sabab, lotlar (ticket, $, narx yo'li), jami pip va $, balans."""
         t = self.store.get_trade(sid)
-        legs = []
-        for l in self.store.get_legs(sid):
-            legs.append({"leg": l["leg"], "grp": l["grp"], "reason": l["close_reason"] or l["state"],
-                         "pips": self._pips_of(t, l), "profit": l["profit"] or 0.0})
-        total = sum(x["pips"] for x in legs)
-        await self._say(cards.result_card(sid, t["outcome"], t["net_profit"] or 0.0, total, legs))
+        legs = self.store.get_legs(sid)
+        closed = [l for l in legs if l["state"] == LegState.CLOSED.value]
+        reasons: list[str] = []
+        for l in closed:
+            r = self._leg_reason(t, l)
+            if r not in reasons:
+                reasons.append(r)
+        reason = " + ".join(reasons) or "—"
+        if "STOP LOSS" in reasons:
+            reason += " (Kanal stopi)"
+        rows = [{"leg": l["leg"], "ticket": l["ticket"], "volume": l["volume"], "profit": l["profit"] or 0.0,
+                 "pips": self._pips_of(t, l), "open": l["open_price"], "exit": l["exit_price"]} for l in closed]
+        balance = None
+        fn = getattr(self.broker, "balance", None)
+        if fn is not None:
+            try:
+                balance = await fn()
+            except Exception:  # noqa: BLE001 — balans karta uchun ixtiyoriy
+                balance = None
+        total = sum(x["pips"] for x in rows)
+        await self._say(cards.final_card(sid, t["symbol"], t["side"], t["outcome"], reason, total,
+                                         t["net_profit"] or 0.0, rows, balance))
 
     # ============================================ 4. QO'LDA TUGMALAR
     async def manual_be(self, sid: int) -> dict:

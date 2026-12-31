@@ -104,10 +104,23 @@ class ExnessBridgeBroker:
             entry = str(d.get("entry") or "").upper()
             if entry in ("OUT", "1", "ENTRY_OUT", "OUT_BY"):
                 exit_price = float(d.get("price") or 0.0)
-                reason = _reason_of(d.get("reason"))
+                r = _reason_of(d.get("reason"))
+                if r == "OTHER":  # v7: zaxira — MT5 deal izohi [tp] / [sl]
+                    dc = str(d.get("deal_comment") or "").lower()
+                    if "tp" in dc:
+                        r = "TP"
+                    elif "sl" in dc:
+                        r = "SL"
+                reason = r
         if not found or exit_price == 0.0:
             return None
         return ClosedInfo(ticket=ticket, exit_price=exit_price, profit=profit, reason=reason)
+
+    async def balance(self) -> Optional[float]:
+        """v7: hisob balansi (karta uchun). Noma'lum bo'lsa None."""
+        info = await self._b.account_info()
+        v = float((info or {}).get("balance") or 0.0)
+        return v or None
 
     async def price(self, symbol, side) -> Optional[float]:
         px = await self._b.get_price(symbol)

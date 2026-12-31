@@ -143,8 +143,7 @@ async def _diag(key, src: str, kind: str, reason: str = "", sample: str = "") ->
             d["smp"] = ([_sm] + d["smp"])[:3]
 
         if not _boot_sent:
-            _boot_sent = True
-            await tell_admin(f"\u2705 <b>47_AI tayyor</b> | {_ver_info()}")
+            _boot_sent = True  # v7: "47_AI tayyor" xabari olib tashlandi (shovqin)
         if kind == "sig" and not _sig_sent:
             _sig_sent = True
         _na = int(d.get("alerts") or 0)
@@ -2567,6 +2566,17 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
             logger.info("[CH] ExnessTrader signalni to'liq qabul qildi (#%s, tickets=%s)",
                         signal.id, exec_res.get("tickets"))
             try:
+                # v7: karta MT5 haqiqiy kirish narxi va TP larini ko'rsatadi (pip nomuvofiqligi yo'q)
+                if exec_res.get("entry"):
+                    _e = float(exec_res["entry"])
+                    signal.entry = _e
+                    signal.entry_low = signal.entry_high = _e
+                    signal.entry_status = "FILLED"
+                    if exec_res.get("tp1"):
+                        signal.tp1 = float(exec_res["tp1"])
+                    if exec_res.get("tp2"):
+                        signal.tp2 = float(exec_res["tp2"])
+                    await session.commit()
                 await _notify(signal)  # v5: ochilish kartochkasi (ilgari chiqmasdi)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[CH] kartochka: %s", exc)

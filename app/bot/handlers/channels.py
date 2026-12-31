@@ -198,10 +198,7 @@ async def on_admin_signal(message: Message) -> None:
         await message.reply(f"⚠️ O'qish xato: {exc}")
         return
     if status == "ok":
-        await message.reply(
-            "✅ <b>SIGNAL</b> — foydalanuvchilarga yuborildi, avto-trade ochildi.",
-            parse_mode="HTML",
-        )
+        return  # v7: karta o'zi yetarli — qo'shimcha "yuborildi" xabari yo'q
     elif status == "closed":
         await message.reply(
             "✅ Eski paper/signal yopildi (admin tugatdi).",

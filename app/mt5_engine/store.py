@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS legs (
     profit       REAL,
     close_reason TEXT,
     missing_ticks INTEGER NOT NULL DEFAULT 0,
+    notified     INTEGER NOT NULL DEFAULT 0,   -- v7: TP kartasi yuborilganmi
     PRIMARY KEY (signal_id, leg),
     FOREIGN KEY (signal_id) REFERENCES trades(signal_id)
 );
@@ -58,6 +59,10 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL" if path != ":memory:" else "PRAGMA journal_mode=MEMORY")
         self._conn.executescript(SCHEMA)
+        try:  # v7: eski bazaga ustun qo'shish (yangi bazada bu allaqachon bor)
+            self._conn.execute("ALTER TABLE legs ADD COLUMN notified INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

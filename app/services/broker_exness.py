@@ -418,6 +418,19 @@ class ExnessDirectBridge:
             logger.debug("[EXNESS] refresh_positions xatosi: %s", exc)
         return await self.positions()
 
+    async def _position_ticket(self, symbol: str, comment: str) -> int:
+        """v7: comment bo'yicha ochiq pozitsiyaning haqiqiy ticketi (0 — topilmadi)."""
+        for _ in range(3):
+            try:
+                live = await self.refresh_positions() or []
+            except Exception:  # noqa: BLE001
+                live = []
+            for p in live:
+                if comment and comment in str(p.get("comment") or "") and str(p.get("symbol") or "") == symbol:
+                    return int(p.get("ticket") or 0)
+            await asyncio.sleep(0.5)
+        return 0
+
     async def history_deals(self, limit: int = 10) -> list[dict[str, Any]]:
         """v157/v223: Yopilgan bitimlar va hisob operatsiyalari (deals history)."""
         if not await self.ensure_connected():
@@ -539,6 +552,8 @@ class ExnessDirectBridge:
                     "time": d_time,
                     "comment": comment,
                     "entry": entry_str or entry,
+                    "reason": _get(d, "reason", None),          # v7: MT5 yopilish sababi (TP/SL/CLIENT...)
+                    "deal_comment": str(_get(d, "comment", "") or ""),  # v7: masalan [tp] / [sl]
                 })
             if res_deals:
                 res_deals = sorted(res_deals, key=lambda x: x.get("time") or 0, reverse=True)
@@ -693,6 +708,10 @@ class ExnessDirectBridge:
         if retcode in SUCCESS_RETCODES:
             ticket = int(getattr(outcome, "deal", 0) or getattr(outcome, "order", 0) or 0)
             price = float(getattr(outcome, "price", 0.0) or 0.0)
+            # v7: deal/order ticket emas — haqiqiy POZITSIYA ticketini comment bo'yicha olamiz
+            pos_t = await self._position_ticket(actual_sym, comm)
+            if pos_t:
+                ticket = pos_t
             logger.info("[EXNESS] Bitim muvaffaqiyatli ochildi: ticket=%s price=%.2f", ticket, price)
             return {"ok": True, "ticket": ticket, "price": price}
 
