@@ -51,6 +51,7 @@ class SignalSpec:
     entry_hint: Optional[float] = None   # signal kirish narxi (ixtiyoriy, tekshiruv uchun)
     pip_size: float = 0.1
     max_deviation_pips: float = 15.0     # bozor narxi signaldan shu qadar uzoq bo'lsa, ochilmaydi
+    display_no: int = 0                  # v8: kanal signal raqami (kartada ko'rinadi, masalan 15)
 
 
 @dataclass

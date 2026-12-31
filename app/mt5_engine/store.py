@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS trades (
     net_profit   REAL,
     pips         REAL,
     be_attempts  INTEGER NOT NULL DEFAULT 0,
+    display_no   INTEGER NOT NULL DEFAULT 0,  -- v8: kanal signal raqami
     note         TEXT NOT NULL DEFAULT '',
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL
@@ -59,10 +60,12 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL" if path != ":memory:" else "PRAGMA journal_mode=MEMORY")
         self._conn.executescript(SCHEMA)
-        try:  # v7: eski bazaga ustun qo'shish (yangi bazada bu allaqachon bor)
-            self._conn.execute("ALTER TABLE legs ADD COLUMN notified INTEGER NOT NULL DEFAULT 0")
-        except sqlite3.OperationalError:
-            pass
+        for stmt in ("ALTER TABLE legs ADD COLUMN notified INTEGER NOT NULL DEFAULT 0",
+                     "ALTER TABLE trades ADD COLUMN display_no INTEGER NOT NULL DEFAULT 0"):
+            try:  # v7/v8: eski bazaga ustun qo'shish (yangi bazada bu allaqachon bor)
+                self._conn.execute(stmt)
+            except sqlite3.OperationalError:
+                pass
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

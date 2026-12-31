@@ -125,7 +125,7 @@ class TradeEngine:
             return await self._fail(sid, "lotlar soni 0")
         tp1 = next((p[3] for p in plan if p[1] == 1), None)
         tp2 = next((p[3] for p in plan if p[1] == 2), None)
-        self.store.update_trade(sid, tp1=tp1, tp2=tp2)
+        self.store.update_trade(sid, tp1=tp1, tp2=tp2, display_no=int(sig.display_no or 0))
 
         for leg_no, grp, volume, tp in plan:
             self.store.insert_leg(sid, leg_no, grp, self._comment(sid, leg_no), volume, tp, sig.sl)
@@ -324,8 +324,23 @@ class TradeEngine:
         log.info("Signal #%s L%s yopildi: sabab=%s foyda=%.2f", sid, leg, info.reason, info.profit)
 
     def _store_closed(self, sid: int, leg: int, info: ClosedInfo) -> None:
+        reason = info.reason
+        if reason == "OTHER":  # v8: MT5 sabab bermadi — chiqish narxini TP/SL bilan solishtiramiz
+            trade = self.store.get_trade(sid)
+            l = next((x for x in self.store.get_legs(sid) if x["leg"] == leg), None)
+            if trade and l:
+                tol = 3 * trade["pip_size"]
+                ex = info.exit_price
+                if l["tp"] is not None and abs(ex - l["tp"]) <= tol:
+                    reason = "TP"
+                elif l["sl"] is not None and abs(ex - l["sl"]) <= tol:
+                    reason = "SL"
+                elif l["grp"] == 2 and trade["entry"] is not None and abs(ex - trade["entry"]) <= tol:
+                    reason = "SL"  # BE
+                else:
+                    reason = "MANUAL"
         self.store.update_leg(sid, leg, state=LegState.CLOSED.value, exit_price=info.exit_price,
-                              profit=info.profit, close_reason=info.reason)
+                              profit=info.profit, close_reason=reason, ticket=info.ticket)
 
     def _is_tp_hit(self, trade: dict, leg: dict) -> bool:
         if leg["close_reason"] == "TP":
@@ -340,8 +355,11 @@ class TradeEngine:
 
     async def _apply_be(self, trade: dict, g2_open: list[dict], positions: dict[int, PositionInfo]) -> None:
         sid = trade["signal_id"]
+        # v8: broker pozitsiyasida yo'q (qo'lda yopilgan) lotlar BE hisobiga kirmaydi
+        g2_open = [l for l in g2_open if positions.get(l["ticket"]) is not None]
         if not g2_open:
-            self.store.update_trade(sid, state=TradeState.BE_SET.value)
+            self.store.update_trade(sid, state=TradeState.BE_SKIPPED.value,
+                                    note="TP2 lotlari BE dan oldin yopilgan — BE qo'yilmadi")
             return
         target = self._be_target(trade)
         todo = []
@@ -350,7 +368,7 @@ class TradeEngine:
             current_sl = pos.sl if pos is not None else l["sl"]  # brokerdagi haqiqiy SL
             if self._sl_improves(trade, current_sl, target):
                 todo.append(l)
-        if not todo:
+        if not todo:  # SL allaqachon kirish narxida (tasdiqlangan)
             self.store.update_trade(sid, state=TradeState.BE_SET.value)
             return
 
@@ -425,10 +443,17 @@ class TradeEngine:
                 status = ("ok" if st == TradeState.BE_SET.value
                           else "failed" if st == TradeState.NEEDS_REVIEW.value else "pending")
                 be = {"status": status, "target": self._be_target(trade)}
+            elif self.cfg.be_enabled and trade["state"] == TradeState.BE_SKIPPED.value:
+                be = {"status": "closed"}
             await self._say(cards.tp_card(
-                sid, trade["symbol"], l["leg"], l["grp"], self._pips_of(trade, l), l["profit"] or 0.0,
+                self._label(trade), trade["symbol"], l["leg"], l["grp"], self._pips_of(trade, l), l["profit"] or 0.0,
                 l["open_price"], l["exit_price"], l["ticket"], l["volume"], be))
             self.store.update_leg(sid, l["leg"], notified=1)
+
+    @staticmethod
+    def _label(trade: dict) -> int:
+        """v8: kartada ko'rinadigan raqam — kanal raqami (bo'lmasa bot ID)."""
+        return int(trade.get("display_no") or trade["signal_id"])
 
     def _leg_reason(self, trade: dict, leg: dict) -> str:
         r = leg["close_reason"]
@@ -470,7 +495,7 @@ class TradeEngine:
             except Exception:  # noqa: BLE001 — balans karta uchun ixtiyoriy
                 balance = None
         total = sum(x["pips"] for x in rows)
-        await self._say(cards.final_card(sid, t["symbol"], t["side"], t["outcome"], reason, total,
+        await self._say(cards.final_card(self._label(t), t["symbol"], t["side"], t["outcome"], reason, total,
                                          t["net_profit"] or 0.0, rows, balance))
 
     # ============================================ 4. QO'LDA TUGMALAR

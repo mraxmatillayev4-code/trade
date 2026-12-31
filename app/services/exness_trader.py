@@ -78,6 +78,7 @@ def _spec_from_signal(signal) -> SignalSpec:
         entry_hint=entry,
         pip_size=float(_calc_pip_size(symbol) or 0.1),
         max_deviation_pips=15.0,
+        display_no=int(getattr(signal, "signal_no", 0) or 0),
     )
 
 

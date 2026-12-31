@@ -58,6 +58,8 @@ def tp_card(sid: int, symbol: str, leg: int, grp: int, pips: float, profit: floa
             lines.append("📈 Lot 2 ochiq holda TP2 sari davom etmoqda.")
         elif st == "pending":
             lines.append("🛡 Lot 2 Breakeven: SL o'tkazilmoqda...")
+        elif st == "closed":
+            lines.append("ℹ️ Lot 2 BE dan oldin yopilgan — SL o'zgartirilmadi.")
         else:
             lines.append("⚠️ Lot 2 Breakeven o'rnatilmadi — <b>QO'LDA TEKSHIRING</b>")
     return "\n".join(lines)

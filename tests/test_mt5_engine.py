@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fake_broker_mt5 import FakeBroker  # noqa: E402
 from app.mt5_engine import EngineConfig, GroupConfig, LegState, Side, SignalSpec, Store, TradeEngine, TradeState  # noqa: E402
+from app.mt5_engine.models import ClosedInfo  # noqa: E402
 
 
 def cfg(c1=1, l1=0.01, p1=30.0, c2=1, l2=0.01, p2=50.0, **kw):
@@ -397,3 +398,26 @@ def test_v7_no_open_card_no_noise_single_final_card_with_receipt():
     assert "Lot 1: +30p" in f and "Lot 2: +50p" in f                       # har lot alohida, jami yig'indi
     assert not any("yopilish tarixi topilmadi" in m for m in msgs)
     assert not any("boshqa sabab" in m for m in msgs)
+
+
+def test_v8_manual_lot2_no_false_be_and_channel_number():
+    b, s, e, msgs = make()
+    spec = SignalSpec(signal_id=1, symbol="XAUUSD", side=Side.BUY, sl=2990.0, entry_hint=3000.0,
+                      pip_size=0.1, max_deviation_pips=15, display_no=15)
+    run(e.open_signal(spec))
+    legs = legs_of(s, 1)
+    # Lot 2 BE dan oldin qo'lda yopiladi (MT5 sababsiz yopilish)
+    t2 = legs[2]["ticket"]
+    p = b.positions_map.pop(t2)
+    b.hist[t2] = ClosedInfo(t2, 3001.0, 1.0, "OTHER")
+    b.hist_comment[t2] = p.comment
+    b.tp_hit(legs[1]["ticket"])
+    run(e.tick())
+    run(e.tick())
+    assert not any("Breakeven (zararsiz" in m for m in msgs), msgs          # yolg'on BE yo'q
+    assert any("BE dan oldin yopilgan" in m for m in msgs), msgs
+    finals = [m for m in msgs if "SIGNAL №15 —" in m]                      # kanal raqami
+    assert len(finals) == 1, msgs
+    assert "QO'LDA" in finals[0] and "TP1 + QO'LDA" in finals[0], finals[0]
+    assert not any("№1 " in m or "SIGNAL №1 " in m for m in msgs)
+    assert legs_of(s, 1)[1]["ticket"] == legs[1]["ticket"]
