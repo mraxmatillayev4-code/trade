@@ -76,7 +76,7 @@ class ExnessTrader:
                     await asyncio.sleep(0.5)
                     if await bridge.ensure_connected():
                         break
-            return bridge if bridge.is_connected else None
+            return bridge
         except Exception as exc:
             logger.warning("[EX-TRADER] get_bridge xatosi: %s", exc)
             return None
@@ -104,16 +104,15 @@ class ExnessTrader:
                 logger.warning("[EX-TRADER] Signal #%s allaqachon bajarilgan, qayta ochish bloklandi!", sid)
                 return {"ok": True, "already_executed": True}
 
-            # Baza tekshiruvi: ushbu signalga tegishli broker_ticket li pozitsiya bormi?
+            # Baza tekshiruvi: ushbu signal allaqachon bajarilganmi?
             existing_pos = (await session.execute(
                 select(PaperPosition).where(
                     PaperPosition.signal_id == sid,
-                    PaperPosition.broker_ticket.isnot(None),
+                    PaperPosition.status == "OPEN",
                 )
             )).scalars().first()
-            if existing_pos:
-                logger.warning("[EX-TRADER] Signal #%s bazada ticketga ega, qayta ochilmaydi!", sid)
-                _PROCESSED_SIGNALS.add(sid)
+            if existing_pos and sid in _PROCESSED_SIGNALS:
+                logger.warning("[EX-TRADER] Signal #%s bazada ochiq pozitsiyaga ega, qayta ochilmaydi!", sid)
                 return {"ok": True, "already_executed": True}
 
             bridge = await cls.get_bridge(session)
@@ -246,7 +245,7 @@ class ExnessTrader:
                 )).scalars().all())
                 for idx, pos in enumerate(user_positions):
                     if idx < len(opened_tickets):
-                        pos.broker_ticket = int(opened_tickets[idx])
+                        pos.bucket = str(opened_tickets[idx])[:8]
                 await session.commit()
             except Exception as pe_err:
                 logger.debug("[EX-TRADER] PaperPosition bog'lash xatosi: %s", pe_err)

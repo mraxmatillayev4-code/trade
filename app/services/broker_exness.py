@@ -150,6 +150,11 @@ class ExnessDirectBridge:
         self._lock = asyncio.Lock()
         self._last_ping = 0.0
 
+    @property
+    def is_connected(self) -> bool:
+        """Soket va login aloqasi faol ekanligini bildiradi."""
+        return bool(self.client is not None and getattr(self.client, "is_connected", False))
+
     async def connect(self) -> bool:
         """Exness serveriga ulanish va tizimga kirish."""
         async with self._lock:
@@ -601,10 +606,9 @@ class ExnessDirectBridge:
                 except Exception as exc:
                     logger.debug("[EXNESS] filling=%s trade xatosi: %s", filling_mode, exc)
 
-        # 3-yo'l: Exness Market Execution (SYMBOL_TRADE_EXECUTION_MARKET) hisoblarida
-        # SL/TP buyurtma ochishda emas, ochilgandan keyin modify qilinishi shart!
-        # Agar outcome hali ham yo'q bo'lsa, SL/TP siz ochib, keyin SL/TP qo'yamiz:
-        if outcome is None:
+        # 3-yo'l: Exness Market Execution hisoblarida SL/TP buyurtma ochishda rad etilsa (10016),
+        # buyurtmani avval SL/TP siz ochib, darhol modify_sl_tp orqali SL/TP ni o'rnatamiz:
+        if outcome is None or getattr(outcome, "retcode", -1) not in SUCCESS_RETCODES:
             try:
                 ack_raw = await asyncio.wait_for(
                     self.client.trade(
@@ -612,13 +616,13 @@ class ExnessDirectBridge:
                         sl=0.0, tp=0.0, comment=comm,
                         exec_mode=3, filling_ea=1, deviation=50,
                     ),
-                    timeout=7.0,
+                    timeout=5.0,
                 )
                 if ack_raw and getattr(ack_raw, "retcode", -1) == 0:
                     try:
-                        outcome = await asyncio.wait_for(self.client.wait_trade_result(timeout=6.0), timeout=6.0)
+                        outcome = await asyncio.wait_for(self.client.wait_trade_result(timeout=5.0), timeout=5.0)
                     except Exception:
-                        outcome = None
+                        outcome = ack_raw
                 elif ack_raw:
                     outcome = ack_raw
             except Exception as exc:
