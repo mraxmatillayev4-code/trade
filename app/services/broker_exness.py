@@ -819,7 +819,9 @@ class ExnessDirectBridge:
         for p in poss:
             _matched = False
             t_curr = int(p.get("ticket") or 0)
-            if ticket and t_curr == ticket:
+            if ticket:
+                if t_curr != ticket:
+                    continue  # v6: ticket berilsa boshqa pozitsiyaga tegmaymiz
                 _matched = True
             else:
                 p_sym = str(p.get("symbol") or "").upper()

@@ -71,6 +71,7 @@ class EngineConfig:
     modify_max_attempts: int = 5
     missing_grace_ticks: int = 15        # tarix hali yo'q bo'lsa shuncha tick kutiladi
     comment_prefix: str = "SINO"
+    comment_token: bool = True          # v6: har bitimga unikal token (eski tarix bilan adashmaslik)
 
     @classmethod
     def from_settings(cls, d: dict) -> "EngineConfig":

@@ -12,6 +12,23 @@ from app.mt5_engine.models import ClosedInfo, OrderResult, PositionInfo, Side
 _ERR_INVALID_STOPS = ("10016", "INVALID_SLTP", "INVALID_STOPS")
 
 
+_DEAL_REASON = {0: "MANUAL", 1: "MANUAL", 2: "MANUAL", 3: "OTHER", 4: "SL", 5: "TP", 6: "OTHER"}
+
+
+def _reason_of(raw: Any) -> str:
+    """v6: MT5 deal reason raqam (4=SL, 5=TP, 0=CLIENT) yoki matn bo'lishi mumkin."""
+    if isinstance(raw, (int, float)) or (isinstance(raw, str) and raw.strip().isdigit()):
+        return _DEAL_REASON.get(int(raw), "OTHER")
+    r = str(raw or "").upper()
+    if "TP" in r:
+        return "TP"
+    if "SL" in r:
+        return "SL"
+    if any(k in r for k in ("CLIENT", "MANUAL", "MOBILE", "WEB")):
+        return "MANUAL"
+    return "OTHER"
+
+
 def _side(v: Any) -> Side:
     return Side.BUY if str(v or "").upper().startswith("BUY") else Side.SELL
 
@@ -87,8 +104,7 @@ class ExnessBridgeBroker:
             entry = str(d.get("entry") or "").upper()
             if entry in ("OUT", "1", "ENTRY_OUT", "OUT_BY"):
                 exit_price = float(d.get("price") or 0.0)
-                r = str(d.get("reason") or "").upper()
-                reason = "TP" if "TP" in r else "SL" if "SL" in r else "MANUAL" if ("CLIENT" in r or "MANUAL" in r) else "OTHER"
+                reason = _reason_of(d.get("reason"))
         if not found or exit_price == 0.0:
             return None
         return ClosedInfo(ticket=ticket, exit_price=exit_price, profit=profit, reason=reason)

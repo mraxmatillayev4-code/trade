@@ -28,6 +28,7 @@ from .models import (
     ClosedInfo, EngineConfig, LegState, Outcome, PositionInfo, Side, SignalSpec, TradeState,
 )
 from .store import Store
+from . import cards
 
 log = logging.getLogger("mt5_engine")
 
@@ -58,7 +59,12 @@ class TradeEngine:
             log.warning("notify xatosi: %s", exc)
 
     def _comment(self, sid: int, leg: int) -> str:
-        return f"{self.cfg.comment_prefix}-{sid}-L{leg}"
+        # v6: har bitim uchun unikal token — eski tarixdagi bir xil comment bilan adashmaslik
+        if not self.cfg.comment_token:
+            return f"{self.cfg.comment_prefix}-{sid}-L{leg}"
+        t = self.store.get_trade(sid)
+        token = format(int(t["created_at"]) % 65536, "04x") if t else "0000"
+        return f"{self.cfg.comment_prefix}-{sid}-{token}-L{leg}"
 
     @staticmethod
     def _dir(side: str) -> int:
@@ -136,8 +142,8 @@ class TradeEngine:
 
         entry = next((l["open_price"] for l in legs if l["open_price"]), None)
         self.store.update_trade(sid, state=new_state.value, entry=entry)
-        await self._say(f"📥 Signal #{sid} {sig.symbol} {sig.side.value}: holat={new_state.value}, "
-                        f"kirish={entry}, lotlar={[(l['leg'], l['grp'], l['state']) for l in legs]}")
+        await self._say(cards.open_card(sid, sig.symbol, sig.side.value, entry, sig.sl,
+                                        [dict(l) for l in legs]))
         return {"ok": new_state != TradeState.FAILED, "state": new_state.value}
 
     async def _fail(self, sid: int, why: str) -> dict:
@@ -252,8 +258,7 @@ class TradeEngine:
             all_g1_closed = all(l["state"] == LegState.CLOSED.value for l in g1)
             if tp_hit and self.cfg.be_enabled:
                 self.store.update_trade(sid, state=TradeState.TP1_HIT.value)
-                await self._say(f"🎯 Signal #{sid}: TP1 guruhi TP da yopildi "
-                                f"(Lot {tp_hit[0]['leg']}, {self._pips_of(trade, tp_hit[0]):+.1f} pip)")
+                pass  # v6: TP1 kartochkasi lot yopilish kartasi bilan birga keladi (takror xabar yo'q)
             elif all_g1_closed:
                 self.store.update_trade(sid, state=TradeState.BE_SKIPPED.value)
                 await self._say(f"ℹ️ Signal #{sid}: TP1 guruhi TP dan tashqari sabab bilan yopildi — "
@@ -311,19 +316,18 @@ class TradeEngine:
                     await self._store_closed_notify(sid, n, found)
 
     async def _store_closed_notify(self, sid: int, leg: int, info: ClosedInfo) -> None:
-        """v5: lot yopilishi — darhol MT5 kvitansiyasi (foyda, pip, sabab, ticket)."""
+        """v6: lot yopilishi — MT5 kvitansiya kartochkasi (sabab, foyda, pip, ticket)."""
         self._store_closed(sid, leg, info)
         trade = self.store.get_trade(sid)
         l = next((x for x in self.store.get_legs(sid) if x["leg"] == leg), None)
-        icon = "✅" if info.reason == "TP" else ("🛑" if info.reason == "SL" else "ℹ️")
+        if l is None:
+            return
         try:
-            pips = self._pips_of(trade, l) if l else 0.0
+            pips = self._pips_of(trade, l)
         except Exception:  # noqa: BLE001
             pips = 0.0
-        ticket = l["ticket"] if l else "-"
-        await self._say(f"{icon} Signal #{sid} · Lot {leg} {info.reason} da yopildi\n"
-                        f"Foyda: {info.profit:+.2f}$ | {pips:+.1f} pip | chiqish {info.exit_price}\n"
-                        f"MT5 ticket #{ticket} (MT5 tarixi)")
+        await self._say(cards.leg_close_card(sid, leg, l["grp"], info.reason, info.profit,
+                                             pips, info.exit_price, l["ticket"]))
 
     def _store_closed(self, sid: int, leg: int, info: ClosedInfo) -> None:
         self.store.update_leg(sid, leg, state=LegState.CLOSED.value, exit_price=info.exit_price,
@@ -368,13 +372,13 @@ class TradeEngine:
 
         if not errors:
             self.store.update_trade(sid, state=TradeState.BE_SET.value)
-            await self._say(f"🛡 Signal #{sid}: TP2 guruhi SL kirish narxiga surildi ({target})")
+            await self._say(cards.be_card(sid, target, [l["ticket"] for l in todo]))
         elif attempts >= self.cfg.modify_max_attempts:
             self.store.update_trade(sid, state=TradeState.NEEDS_REVIEW.value,
                                     note=f"BE {attempts} marta bajarilmadi: {errors}")
-            await self._say(f"🛑 Signal #{sid}: BE {attempts} marta qo'yilmadi, QO'LDA tekshiring! {errors}")
+            await self._say(cards.be_failed_card(sid, attempts, "; ".join(errors)))
         else:
-            await self._say(f"⚠️ Signal #{sid}: BE urinish {attempts} muvaffaqiyatsiz ({errors}), qayta uriniladi")
+            pass  # v6: urinish xabari yo'q — chegaraga yetganda yuqoridagi karta chiqadi
 
     async def _verify_be(self, trade: dict, g2_open: list[dict], positions: dict[int, PositionInfo]) -> None:
         """BE haqiqatan broker'da o'rnatilganini pozitsiya ma'lumotidan tasdiqlaymiz."""
@@ -386,8 +390,13 @@ class TradeEngine:
             if pos is None:
                 continue
             if abs(pos.sl - target) > tol:
+                if trade["be_attempts"] >= self.cfg.modify_max_attempts:
+                    self.store.update_trade(sid, state=TradeState.NEEDS_REVIEW.value, note="BE tasdiqlanmadi")
+                    await self._say(cards.be_failed_card(sid, trade["be_attempts"],
+                                                         f"Broker SL={pos.sl}, kutilgan={target}"))
+                    return
+                # v6: xabar yo'q — qayta urinish _apply_be da bitta xabar bilan
                 self.store.update_trade(sid, state=TradeState.TP1_HIT.value, note="BE tasdiqlanmadi, qayta")
-                await self._say(f"⚠️ Signal #{sid}: broker SL={pos.sl}, kutilgan={target}. BE qayta qo'yiladi.")
                 return
 
     # ================================================ 3. NATIJA
@@ -396,7 +405,7 @@ class TradeEngine:
         closed = [l for l in legs if l["state"] == LegState.CLOSED.value]
         net = sum((l["profit"] or 0.0) for l in closed)
         vol = sum(l["volume"] for l in closed) or 1.0
-        pips = sum(self._pips_of(trade, l) * l["volume"] for l in closed) / vol
+        pips = sum(self._pips_of(trade, l) for l in closed)  # v6: jami pip (o'rtacha emas)
         if net > 0.01:
             outcome = Outcome.WIN
         elif net < -0.01:
@@ -408,12 +417,12 @@ class TradeEngine:
 
     async def _say_receipt(self, sid: int) -> None:
         t = self.store.get_trade(sid)
-        lines = [f"🧾 <b>Signal #{sid} natija</b> — {t['outcome']}",
-                 f"Sof foyda: {t['net_profit']:+.2f}$ | {t['pips']:+.1f} pip"]
+        legs = []
         for l in self.store.get_legs(sid):
-            lines.append(f"• Lot {l['leg']} (TP{l['grp']}): {l['state']} ({l['close_reason'] or '-'}) "
-                         f"{(l['profit'] or 0):+.2f}$")
-        await self._say("\n".join(lines))
+            legs.append({"leg": l["leg"], "grp": l["grp"], "reason": l["close_reason"] or l["state"],
+                         "pips": self._pips_of(t, l), "profit": l["profit"] or 0.0})
+        total = sum(x["pips"] for x in legs)
+        await self._say(cards.result_card(sid, t["outcome"], t["net_profit"] or 0.0, total, legs))
 
     # ============================================ 4. QO'LDA TUGMALAR
     async def manual_be(self, sid: int) -> dict:

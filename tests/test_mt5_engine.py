@@ -14,7 +14,7 @@ from app.mt5_engine import EngineConfig, GroupConfig, LegState, Side, SignalSpec
 
 def cfg(c1=1, l1=0.01, p1=30.0, c2=1, l2=0.01, p2=50.0, **kw):
     base = dict(tp1=GroupConfig(c1, l1, p1), tp2=GroupConfig(c2, l2, p2),
-                missing_grace_ticks=2, modify_max_attempts=3)
+                missing_grace_ticks=2, modify_max_attempts=3, comment_token=False)
     base.update(kw)
     return EngineConfig(**base)
 
@@ -243,7 +243,7 @@ def test_full_win_receipt_and_pips():
     tr = s.get_trade(1)
     assert tr["state"] == TradeState.CLOSED.value and tr["outcome"] == "WIN"
     assert tr["net_profit"] > 0
-    assert tr["pips"] == pytest.approx(40.0, abs=0.1)   # (30+50)/2
+    assert tr["pips"] == pytest.approx(80.0, abs=0.1)   # v6: jami yig'indi 30+50 (o'rtacha emas)
     n = len(msgs)
     run(e.tick())
     assert len(msgs) == n                                  # takroriy natija yo'q
@@ -363,7 +363,15 @@ def test_tp_leg_sends_receipt_immediately_even_when_positions_unreadable():
     b.tp_hit(legs_of(s, 1)[1]["ticket"])
     b.connected = False          # pozitsiya o'qilmayapti
     run(e.tick())
-    assert any("Lot 1 TP da yopildi" in m and "MT5 ticket" in m for m in msgs), msgs
+    assert any("Lot 1 (TP1)" in m and "TP da yopildi" in m and "MT5 ticket" in m for m in msgs), msgs
     b.connected = True
     run(e.tick())
     assert s.get_trade(1)["state"] == TradeState.BE_SET.value
+
+
+def test_comment_has_unique_token_when_enabled():
+    b, s, e, _ = make(c=cfg(comment_token=True))
+    run(e.open_signal(sig()))
+    comments = sorted(p.comment for p in b.positions_map.values())
+    assert len(comments) == 2
+    assert all(c.startswith("SINO-1-") and c.endswith(("-L1", "-L2")) and len(c) <= 31 for c in comments), comments
