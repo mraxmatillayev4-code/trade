@@ -723,7 +723,7 @@ class ExnessDirectBridge:
         if retcode == 10019 or "NO_MONEY" in retcode_str or "MARGIN" in retcode_str:
             err_uz = f"Hisobda mablag' (erkin marja) yetarli emas! Kod: {retcode_str}"
         elif retcode == 10018 or "MARKET_CLOSED" in retcode_str:
-            err_uz = "Bozor yopiq! (Shanba/Yakshanba yoki sessiya tanaffusi)"
+            err_uz = "Bozor yopiq (MARKET_CLOSED): savdo vaqti emas yoki bayram kuni"
         elif retcode == 10014 or "INVALID_VOLUME" in retcode_str:
             err_uz = f"Broker ushbu lot hajmini qabul qilmadi ({lot_val} lot)"
         elif retcode == 10016 or "INVALID_SLTP" in retcode_str:

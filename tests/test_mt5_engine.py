@@ -448,3 +448,12 @@ def test_v10_be_works_even_when_stored_ticket_is_wrong():
     assert s.get_trade(1)["state"] == TradeState.BE_SET.value
     assert legs_of(s, 1)[2]["ticket"] == real[2]
     assert any("Breakeven (zararsiz" in m for m in msgs), msgs
+
+
+
+def test_v12_market_closed_message_is_explicit():
+    import pathlib, py_compile
+    src = pathlib.Path("app/services/broker.py").read_text(encoding="utf-8")
+    py_compile.compile("app/services/broker.py", doraise=True)
+    assert "BOZOR YOPIQ — SIGNAL BAJARILMADI" in src
+    assert 'if "Bozor yopiq" in error_msg' in src

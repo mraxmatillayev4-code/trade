@@ -233,6 +233,19 @@ async def notify_broker_error(error_msg: str, *, symbol: str = "", side: str = "
     """Hisobda mablag' yetarli bo'lmaganda yoki broker rad etganda Telegramga ogohlantirish yuborish."""
     try:
         from app.services.channel_inbox import tell_admin
+        if "Bozor yopiq" in error_msg:
+            # v12: bozor yopiq — lot/balans haqida chalg'itmaymiz
+            await tell_admin(
+                "⏸ <b>BOZOR YOPIQ — SIGNAL BAJARILMADI</b>\n"
+                "━━━━━━━━━━━━━━━━━━━━\n"
+                + (f"🪙 Juftlik: <b>{symbol} {side}</b>\n" if symbol else "")
+                + (f"📦 Lot: <b>{lot:.2f}</b>\n" if lot > 0 else "")
+                + "🚫 Sabab: Exness XAUUSD hozir savdoga yopiq.\n"
+                + "🕒 Ochilish (UTC): yakshanba 23:01 dan, har kuni 21:58–23:00 tanaffus, "
+                  "juma 21:58 da yopiladi. Bayram kunlari jadval o'zgaradi.\n"
+                + "ℹ️ Pozitsiya ochilmadi, hisobga hech narsa tegmadi."
+            )
+            return
         lines = [
             "⚠️ <b>BROKER OGOHLANTIRISH — LOT OCHILMADI!</b>",
             "━━━━━━━━━━━━━━━━━━━━",
