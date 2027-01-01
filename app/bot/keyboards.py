@@ -32,7 +32,7 @@ MENU_TEXTS: frozenset = frozenset({
     "\U0001F510 Access (ro'yxat)", "\U0001F525 Signallar",
     "\U0001F534 Conservative", "\U0001F5D3 Haftalik hisobot",
     "\U0001F5D3 Hisobotlar", "\U0001F7E1 Balanced", "\U0001F7E2 Aggressive",
-    "\U0001F916 AI suhbat", "\U0001F916 Avto-trade: yoqish/o'chirish",
+    "\U0001F916 AI suhbat", "\U0001F4CA Juftliklar", "\U0001F916 Avto-trade: yoqish/o'chirish",
     "\U0001F9EE Kalkulyator", "\u2716\uFE0F Bekor qilish",
     "\U0001F4B2 Narx",
     "\U0001F6E1 Adminlar",
@@ -81,8 +81,10 @@ def main_menu_reply(user_id: int | None = None) -> ReplyKeyboardMarkup:
         # v96: ACCESS boshqaruvi — tugma orqali (buyruq shart emas)
         kb.row(KeyboardButton(text="🔐 Access (ro'yxat)"))
         # v97: odamlar soni + hammaga xabar — tugmalarda
+        # v20: juftliklar boshqaruvi — AI suhbat yoniga
         kb.row(
             KeyboardButton(text="🤖 AI suhbat"),
+            KeyboardButton(text="📊 Juftliklar"),
         )
         # v108: LOT/PIP kalkulyatori — faqat admin ko'radi
         # v116: 💲 Narx — bot ko'rayotgan jonli narx (aniqlik tekshiruvi)

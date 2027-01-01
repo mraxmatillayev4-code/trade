@@ -224,6 +224,14 @@ class Application:
             await hydrate_admins()
         except Exception as exc:  # noqa: BLE001
             logger.warning("[ADMIN] hydrate: %s", exc)
+        # v20: qo'shimcha juftliklar ro'yxati (DB dan) — avval yuklanadi
+        try:
+            from app.services import pairs as _pairs
+            _pairs.bind(self.candles)
+            async with async_session_factory() as _ps:
+                await _pairs.load(_ps)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[PAIRS] yuklash xatosi: %s", exc)
         await self.candles.load_history()
         # v61: handlerlar jonli narxni olishi uchun manbani ulaymiz (/kuzat)
         try:
@@ -448,7 +456,11 @@ class Application:
                     logger.info("[MARKET] %s — so'rovlar boshlandi", _why)
                     _was_closed = False
                 try:
+                    from app.services import pairs as _pp
                     for symbol in self.settings.symbol_list:
+                        # v20: har juftlikning o'z bozor vaqti (kripto doim, oltin jadval bo'yicha)
+                        if not _pp.is_open(symbol)[0]:
+                            continue
                         for tf in self.settings.watch_timeframe_list:
                             df = await self.candles.poll_closed_candle(symbol, tf)
                             if df is not None:

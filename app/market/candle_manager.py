@@ -39,6 +39,11 @@ class CandleManager:
 
     async def load_history(self) -> None:
         for symbol in self._settings.symbol_list:
+            await self.load_symbol(symbol)
+
+    async def load_symbol(self, symbol: str) -> None:
+        """v20: bitta juftlik tarixini yuklash (yangi qo'shilgan juftlik uchun ham)."""
+        if True:
             for tf in self._settings.watch_timeframe_list:
                 try:
                     df = await self._rest_for(symbol).get_klines(

@@ -34,7 +34,8 @@ def test_pre_open_window_is_ready_10_min_before():
 
 def test_symbol_list_is_gold_only():
     src = open("app/core/config.py", encoding="utf-8").read()
-    assert 'return ["XAUUSDT"]' in src
+    # v20: oltin doim birinchi; qo'shimchalar app/services/pairs.py orqali
+    assert "_pairs.symbols()" in src
 
 
 def test_channel_and_tracker_sources_compile():

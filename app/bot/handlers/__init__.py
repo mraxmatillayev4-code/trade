@@ -9,6 +9,7 @@ from app.bot.handlers import (
     common,
     dbadmin,
     market,
+    pairs,  # v20: juftliklar boshqaruvi
     paper,
     persist,
     reports,
@@ -26,6 +27,7 @@ def get_main_router() -> Router:
     router.include_router(persist.router)  # v128: ZAXIRA VA BAZA TIKLASH BIRINCHI O'RINDA
     router.include_router(settings.router)  # v136: SOZLAMALAR KANAL FILTRIDAN OLDIN BO'LISHI SHART!
     router.include_router(admin_panel.router)  # v121
+    router.include_router(pairs.router)  # v20: juftliklar (AI suhbat yonida)
     router.include_router(calc.router)  # v108: kalkulyator
     router.include_router(channels.router)
     router.include_router(broker.router)
