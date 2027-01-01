@@ -128,3 +128,12 @@ def test_v23_btc_open_when_gold_closed_all_name_forms():
         assert P.is_open(name, holiday)[0] is True, name
     assert P.is_crypto("EURUSD") is False
     assert P.is_crypto("XAUUSD") is False
+
+
+def test_v24_plain_pip_signal_is_not_a_result_post():
+    src = open("app/services/channel_inbox.py", encoding="utf-8").read()
+    start = src.index("_RESULT_HARD = re.compile(")
+    block = src[start:src.index("_NUM81", start)]
+    # oddiy "pip" so'zi (masalan "(50 pip)") natija deb hisoblanmasin
+    assert "pips?\\s*\\+?" not in block
+    assert "\\+\\s*\\d+\\s*(pip" in block

@@ -2099,8 +2099,9 @@ _RESULT_MARK = re.compile(
     r"(pips?|punkt|point|profit|foyda|zarar|natija|result|recap|oldik|oldi\b|"
     r"yopildi|hit\b|tp\s*\d?\s*(bajarildi|done|ok)|maqtov|rahmat|tabrik|"
     r"\+\s*\d{2,4}\s*%|\u2705|\u2705|\U0001F680|\U0001F525)", re.I)
+# v24: oddiy "(50 pip)" yozuvi natija emas — faqat belgili "+50 pip" / so'zlar natija hisoblanadi
 _RESULT_HARD = re.compile(
-    r"(natija|result|recap|pips?\s*\+?|\+\s*\d+\s*(pip|punkt|%|usd|\$)|"
+    r"(natija|result|recap|\+\s*\d+\s*(pip|punkt|%|usd|\$)|"
     r"oldik|foyda|profit|tabrik|maqtov|rahmat|yopildi|hit)", re.I)
 _NUM81 = re.compile(r"\b\d{3,5}(?:[.,]\d{1,3})?\b")
 
