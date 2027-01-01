@@ -40,7 +40,16 @@ def _us_dst(now_tashkent: datetime) -> bool:
 
 
 def gold_market_open(now: datetime | None = None) -> tuple[bool, str]:
-    """(ochiqmi, izoh). `now` — Toshkent vaqtidigi; None bo'lsa hozir."""
+    """(ochiqmi, izoh). v13: yagona jadval — gold_schedule (Exness UTC)."""
+    from app.services import gold_schedule as _gs
+    ok = _gs.is_open(now)
+    if ok:
+        return True, ""
+    return False, _gs.gate(now)[1]
+
+
+def _legacy_gold_market_open(now: datetime | None = None) -> tuple[bool, str]:
+    """Eski (NY taxminiy) hisob — endi ishlatilmaydi."""
     if now is None:
         now = datetime.now(TZ_TASHKENT)
     elif now.tzinfo is None:

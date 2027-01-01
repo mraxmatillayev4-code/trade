@@ -64,6 +64,8 @@ async def universe_prices() -> list:
 
 async def guess_symbol(price: float, tol: float = 0.03) -> str | None:
     """Zona/kirish narxiga mos juftlik (eng yaqin, likvidroq ustun)."""
+    # v13: faqat XAUUSD — boshqa juftliklarni skanerlamaymiz
+    return None
     try:
         px = float(price or 0.0)
     except (TypeError, ValueError):

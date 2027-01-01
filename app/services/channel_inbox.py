@@ -1205,6 +1205,13 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
         # (User qoidasi: eski/test signallarni shanba-yakshanba forward qilganda
         # bot "KUTILMOQDA" kartasi ko'paytirib yubormasligi shart.)
         try:
+            _sym13 = str(getattr(parsed, "symbol", "") or "").upper()
+            if _sym13 and _sym13 not in ("XAUUSDT", "XAUUSD", "GOLD", "OLTIN"):
+                logger.info("[CH] v13 faqat oltin: %s signali e'tiborsiz", _sym13)
+                return "non_gold"
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             from app.services.market_hours import gold_market_open as _GMO125
             _mo125, _mwhy125 = _GMO125()
         except Exception as _mh125e:  # noqa: BLE001

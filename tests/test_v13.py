@@ -1,0 +1,46 @@
+from datetime import datetime, timezone
+import py_compile
+
+from app.services import gold_schedule as gs
+
+
+def T(s):
+    return datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+
+
+def test_schedule_winter_and_holidays():
+    assert gs.is_open(T("2027-01-04T02:00")) is True
+    assert gs.is_open(T("2027-01-01T11:23")) is False      # bayram
+    assert gs.is_open(T("2026-12-31T12:00")) is False      # bayram
+    assert gs.is_open(T("2027-01-03T22:30")) is False      # yakshanba ochilishidan oldin
+    assert gs.is_open(T("2027-01-03T23:05")) is True
+    assert gs.is_open(T("2027-01-05T22:30")) is False      # kunlik tanaffus
+    assert gs.is_open(T("2027-01-05T21:30")) is True
+    assert gs.is_open(T("2027-01-08T22:00")) is False      # juma 21:58 dan keyin yopiq
+
+
+def test_schedule_summer_shift():
+    # AQSH DST (2027-03-14 dan): yakshanba 22:01 UTC
+    assert gs.is_open(T("2027-04-04T22:30")) is True
+    assert gs.is_open(T("2027-04-04T21:30")) is False
+
+
+def test_pre_open_window_is_ready_10_min_before():
+    active, _, wake = gs.gate(T("2027-01-03T22:00"))
+    assert active is False and wake > 0
+    active, _, _ = gs.gate(T("2027-01-03T22:55"))
+    assert active is True
+
+
+def test_symbol_list_is_gold_only():
+    src = open("app/core/config.py", encoding="utf-8").read()
+    assert 'return ["XAUUSDT"]' in src
+
+
+def test_channel_and_tracker_sources_compile():
+    for f in ("app/main.py", "app/services/channel_inbox.py",
+              "app/services/tracker.py", "app/services/channel_watcher.py",
+              "app/services/gold_schedule.py", "app/services/market_hours.py"):
+        py_compile.compile(f, doraise=True)
+    src = open("app/services/tracker.py", encoding="utf-8").read()
+    assert "signal.is_active = False  # v13" in src

@@ -184,12 +184,14 @@ def _note(msg: str) -> None:
     logger.info("[CH-WATCH] %s", msg)
 
 
-async def start_watcher() -> None:
+async def start_watcher() -> asyncio.Task:
+    """v13: task qaytaradi — chaqiruvchi shu task tugashini kutadi (15 s tsikl yo'q)."""
     global _task, _stop
     _stop = False
     if _task and not _task.done():
-        return
+        return _task
     _task = asyncio.create_task(_run(), name="ch-watch")
+    return _task
 
 
 async def stop_watcher() -> None:

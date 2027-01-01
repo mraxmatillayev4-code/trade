@@ -434,7 +434,19 @@ class Application:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[PERSIST] avto-loop: %s", exc)
         async def poll_loop() -> None:
+            from app.services import gold_schedule as _gs13
+            _was_closed = False
             while True:
+                _active, _why, _wake = _gs13.gate()
+                if not _active:
+                    if not _was_closed:
+                        logger.info("[MARKET] %s — so'rov yuborilmaydi", _why)
+                    _was_closed = True
+                    await asyncio.sleep(min(max(_wake, 30.0), 600.0))
+                    continue
+                if _was_closed:
+                    logger.info("[MARKET] %s — so'rovlar boshlandi", _why)
+                    _was_closed = False
                 try:
                     for symbol in self.settings.symbol_list:
                         for tf in self.settings.watch_timeframe_list:
@@ -500,7 +512,8 @@ class Application:
         async def channel_watch() -> None:
             try:
                 from app.services.channel_watcher import start_watcher
-                await start_watcher()
+                _t13 = await start_watcher()
+                await _t13
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[CH-WATCH] start: %s", exc)
 
@@ -512,8 +525,13 @@ class Application:
             2) Narx oqimi (WS/REST) uzilsa yoki sham kechiksa — ogohlantirish.
             """
             from app.services import watchdog
+            from app.services import gold_schedule as _gs13w
             await asyncio.sleep(20)
             while True:
+                _active13, _why13, _wake13 = _gs13w.gate()
+                if not _active13:
+                    await asyncio.sleep(min(max(_wake13, 30.0), 600.0))
+                    continue
                 try:
                     open_syms: set[str] = set()
                     from sqlalchemy import select as _select

@@ -594,7 +594,11 @@ class SignalTracker:
             from app.services.exness_trader import ExnessTrader
             if await ExnessTrader.is_exness_active(session):
                 signal.status = SignalStatus.EXPIRED.value
+                signal.is_active = False  # v13: qayta tekshirilmasin (log sikli tuzatildi)
+                signal.closed_at = datetime.now(timezone.utc)
+                signal.close_reason = "Exness MT5 egalik qiladi (bot yopmaydi)"
                 await session.commit()
+                self._finished_signals.add(int(signal.id or 0))
                 logger.info("[TRACKER] #%s muddat: Exness egalik qiladi — xabar yuborilmadi", signal.id)
                 return True
             positions = await self._paper.open_positions(session, signal_id=signal.id)

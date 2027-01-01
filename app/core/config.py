@@ -200,11 +200,8 @@ class Settings(BaseSettings):
 
     @property
     def symbol_list(self) -> list[str]:
-        # OLTIN har doim kuzatiladi (kanallar asosan oltin beradi)
-        syms = [s.strip().upper() for s in self.symbols.split(",") if s.strip()]
-        if "XAUUSDT" not in syms:
-            syms.insert(0, "XAUUSDT")
-        return syms
+        # v13: FAQAT OLTIN (XAUUSD). Boshqa juftliklar kuzatilmaydi — env ham e'tiborga olinmaydi.
+        return ["XAUUSDT"]
 
     @property
     def timeframe_list(self) -> list[str]:
