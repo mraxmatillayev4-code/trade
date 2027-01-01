@@ -136,20 +136,33 @@ def to_tashkent(dt: datetime) -> datetime:
 
 
 def weekly_text(now: datetime | None = None) -> str:
-    """Toshkent vaqtida haftalik jadval (joriy DST holati bo'yicha)."""
+    """Toshkent vaqtida haftalik jadval (AQSH DST holatiga qarab).
+
+    Exness UTC: ochilish yakshanba 23:01 UTC (yozda 22:01), yopilish juma 21:58 UTC
+    (yozda 20:58), kunlik tanaffus 21:58–23:00 UTC (yozda 20:58–22:00).
+    Toshkent = UTC+5, shuning uchun kun nomi 1 ga siljiydi.
+    """
     dt = _to_utc(now)
     shift = -60 if us_dst(dt) else 0
-    def hm(m):
-        m = (m + 24 * 60 * 10) % (24 * 60)
+
+    def tk(utc_min: int) -> str:
+        m = (utc_min + shift + 300) % (24 * 60)
         return f"{m // 60:02d}:{m % 60:02d}"
-    # UTC -> Toshkent (+5 soat = +300 daqiqa)
-    open_sun = hm(23 * 60 + 1 + shift + 300)
-    close_fri = hm(21 * 60 + 58 + shift + 300)
-    brk_s = hm(21 * 60 + 58 + shift + 300)
-    brk_e = hm(23 * 60 + shift + 300)
-    return (f"Ochiladi: yakshanba {open_sun} (Toshkent, dushanba ertalab)\n"
-            f"Yopiladi: juma {close_fri} (Toshkent, shanba ertalab)\n"
-            f"Kunlik tanaffus: {brk_s}–{brk_e} (dushanba–payshanba)")
+
+    open_t = tk(23 * 60 + 1)       # UTC yakshanba 23:01 -> Toshkent dushanba
+    close_t = tk(21 * 60 + 58)     # UTC juma 21:58 -> Toshkent shanba
+    brk_s = tk(21 * 60 + 58)
+    brk_e = tk(23 * 60)
+    return ("🟢 Ochiladi: dushanba ertalab " + open_t + " (Toshkent)\n"
+            "   (Exness: yakshanba " + _hm_utc(23 * 60 + 1 + shift) + " UTC)\n"
+            "🔴 Yopiladi: shanba ertalab " + close_t + " (Toshkent)\n"
+            "   (Exness: juma " + _hm_utc(21 * 60 + 58 + shift) + " UTC)\n"
+            "⏸ Kunlik tanaffus: har kuni " + brk_s + "–" + brk_e + " (Toshkent)")
+
+
+def _hm_utc(minutes: int) -> str:
+    m = minutes % (24 * 60)
+    return f"{m // 60:02d}:{m % 60:02d}"
 
 
 def closed_reason(now: datetime | None = None) -> str:

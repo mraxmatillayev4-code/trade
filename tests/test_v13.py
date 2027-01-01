@@ -52,3 +52,12 @@ def test_v15_close_reason_fits_db_column():
     for m in re.finditer(r'close_reason = "([^"]*)"', src):
         assert len(m.group(1)) <= 24, m.group(1)
     assert "await session.rollback()  # v15" in src
+
+
+def test_v16_weekly_text_days_are_correct():
+    from datetime import datetime, timezone
+    txt = gs.weekly_text(datetime(2027, 1, 1, 6, 0, tzinfo=timezone.utc))
+    # Exness yakshanba 23:01 UTC = Toshkent dushanba 04:01
+    assert "Ochiladi: dushanba ertalab 04:01" in txt
+    assert "Yopiladi: shanba ertalab 02:58" in txt
+    assert "yakshanba 23:01 UTC" in txt
