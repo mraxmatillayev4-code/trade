@@ -106,3 +106,15 @@ def test_pip_sizes():
     assert sizing.pip_size("XAUUSD") == 0.1
     assert sizing.pip_size("EURUSD") == 0.0001
     assert sizing.pip_size("USDJPY") == 0.01
+
+
+def test_v22_btc_levels_not_forced_to_gold_pip():
+    from app.engine import sizing
+    # BTC SL 50 pip ($50) — 500 pip bo'lib rad etilmasligi kerak
+    r = sizing.channel_signal_levels("BUY", 49300.0, 49250.0, [49330.0, 49350.0], symbol="BTCUSD")
+    assert r["ok"], r
+    r2 = sizing.sanitize_channel_levels("BUY", 49300.0, 49250.0, [49330.0, 49350.0], "BTCUSD")
+    assert r2["ok"], r2
+    # Oltin avvalgidek ishlaydi
+    g = sizing.channel_signal_levels("SELL", 4600.0, 4605.0, [4597.0, 4595.0], symbol="XAUUSD")
+    assert g["ok"], g
