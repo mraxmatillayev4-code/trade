@@ -29,6 +29,9 @@ _FEEDS = [
     f"{_BASE}/ff_calendar_nextweek.xml",
 ]
 _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+# v19: ASOSIY manba — xoomar.com (kalitsiz, AQSH rasmiy agentliklari: BLS, BEA, Fed, DOL).
+# Zaxira — ForexFactory (429 beradi, shuning uchun ikkinchi o'rinda).
+_PRIMARY = "https://xoomar.com/api/markets/calendar?importance=high"
 
 OK_TTL = 3600.0          # muvaffaqiyatli yangilash: 1 soat
 RETRY_TTL = 900.0        # xato (429 ham): 15 daqiqa kutib qayta urinish
@@ -97,12 +100,42 @@ def _parse_xml(raw: bytes) -> list[dict]:
     return out
 
 
+def _parse_xoomar(doc: dict) -> list[dict]:
+    """xoomar.com javobi: {"data":[{eventName, scheduledAt (UTC), importance, ...}]}."""
+    out = []
+    for item in (doc.get("data") or []):
+        if str(item.get("importance", "")).lower() != "high":
+            continue
+        try:
+            dt = datetime.fromisoformat(str(item.get("scheduledAt")).replace("Z", "+00:00"))
+        except Exception:  # noqa: BLE001
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        out.append({"title": item.get("eventName") or "USD High Impact",
+                    "dt_utc": dt.astimezone(timezone.utc), "impact": "High"})
+    return out
+
+
 async def _fetch_all() -> tuple[list[dict], set[str], str]:
     import httpx
     events: list[dict] = []
     weeks: set[str] = set()
     errs: list[str] = []
     async with httpx.AsyncClient(timeout=10.0, headers=_UA, follow_redirects=True) as cl:
+        # 1) xoomar.com — asosiy (oxirgi 7 kun + keyingi 30 kun)
+        try:
+            r = await cl.get(_PRIMARY)
+            if r.status_code == 200:
+                ev = _parse_xoomar(r.json())
+                if ev:
+                    return ev, {"this", "next"}, ""
+                errs.append("xoomar=bo'sh")
+            else:
+                errs.append(f"xoomar={r.status_code}")
+        except Exception as exc:  # noqa: BLE001
+            errs.append(f"xoomar={type(exc).__name__}")
+        # 2) zaxira: ForexFactory
         for url in _FEEDS:
             week = "next" if "nextweek" in url else "this"
             if week in weeks:

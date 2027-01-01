@@ -74,3 +74,17 @@ def test_schedule_card_has_market_and_news():
     assert "Haftalik jadval" in txt
     assert "Ochiladi" in txt and "Yopiladi" in txt
     assert "FOMC" in txt
+
+
+def test_v19_xoomar_primary_parse():
+    doc = {"data": [
+        {"source": "bls", "eventName": "Nonfarm Payrolls", "importance": "high",
+         "scheduledAt": "2027-01-08T13:30:00.000Z"},
+        {"source": "x", "eventName": "Low thing", "importance": "low",
+         "scheduledAt": "2027-01-08T13:30:00.000Z"},
+    ]}
+    ev = nf._parse_xoomar(doc)
+    assert [e["title"] for e in ev] == ["Nonfarm Payrolls"]
+    assert ev[0]["dt_utc"] == datetime(2027, 1, 8, 13, 30, tzinfo=timezone.utc)
+    src = open("app/services/news_filter.py", encoding="utf-8").read()
+    assert "_PRIMARY = \"https://xoomar.com" in src
