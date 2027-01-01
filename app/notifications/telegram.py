@@ -1348,7 +1348,7 @@ class TelegramNotifier:
                             for d in _recent_deals:
                                 d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "").replace("-", "")
                                 d_entry = str(d.get("entry") or "").upper().strip()
-                                if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or (d_sym and d_sym in sig_canon):
+                                if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or (d_sym and d_sym in sig_canon) or __import__("app.services.pairs", fromlist=["x"]).same_symbol(sig_canon, d_sym):
                                     if d_entry in ("1", "OUT", "ENTRY_OUT") or float(d.get("profit") or 0.0) != 0.0:
                                         _exness_deals.append(d)
                             if _exness_deals:

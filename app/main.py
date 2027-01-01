@@ -446,6 +446,12 @@ class Application:
             _was_closed = False
             while True:
                 _active, _why, _wake = _gs13.gate()
+                from app.services import pairs as _pp
+                # v21: oltin — jadval bo'yicha; kripto — doim ochiq. Oltin yopiq bo'lsa ham kripto ishlaydi.
+                _poll_syms = [s for s in self.settings.symbol_list
+                              if (_active if _pp.is_gold(s) else _pp.is_open(s)[0])]
+                if not _poll_syms:
+                    _active = False
                 if not _active:
                     if not _was_closed:
                         logger.info("[MARKET] %s — so'rov yuborilmaydi", _why)
@@ -456,11 +462,7 @@ class Application:
                     logger.info("[MARKET] %s — so'rovlar boshlandi", _why)
                     _was_closed = False
                 try:
-                    from app.services import pairs as _pp
-                    for symbol in self.settings.symbol_list:
-                        # v20: har juftlikning o'z bozor vaqti (kripto doim, oltin jadval bo'yicha)
-                        if not _pp.is_open(symbol)[0]:
-                            continue
+                    for symbol in _poll_syms:
                         for tf in self.settings.watch_timeframe_list:
                             df = await self.candles.poll_closed_candle(symbol, tf)
                             if df is not None:

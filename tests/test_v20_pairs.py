@@ -79,3 +79,30 @@ def test_normalize():
 def test_config_symbol_list_uses_pairs():
     src = open("app/core/config.py", encoding="utf-8").read()
     assert "_pairs.symbols()" in src
+
+
+def test_base_and_same_symbol_across_broker_suffixes():
+    assert P.base("BTCUSDm") == "BTCUSD"
+    assert P.base("BTCUSDT") == "BTCUSD"
+    assert P.base("XAUUSDm") == "XAUUSD"
+    assert P.same_symbol("BTCUSDT", "BTCUSDm")
+    assert not P.same_symbol("BTCUSDT", "ETHUSDm")
+
+
+def test_tradable_only_gold_or_listed():
+    _reset(ok={"BTCUSDT"})
+    assert P.is_tradable("XAUUSD") and P.is_tradable("XAUUSDT")
+    assert not P.is_tradable("BTCUSDT")
+    asyncio.run(P.add("BTCUSDT"))
+    assert P.is_tradable("BTCUSDm")
+    assert not P.is_tradable("EURUSD")
+
+
+def test_pip_sizes():
+    assert P.pip_size("XAUUSDT") == 0.1
+    assert P.pip_size("BTCUSDT") == 1.0
+    assert P.pip_size("ETHUSDT") == 0.1
+    from app.engine import sizing
+    assert sizing.pip_size("XAUUSD") == 0.1
+    assert sizing.pip_size("EURUSD") == 0.0001
+    assert sizing.pip_size("USDJPY") == 0.01

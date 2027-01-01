@@ -840,7 +840,7 @@ class SignalTracker:
                         return True
 
                     # 3. Symbol va Yo'nalish (BUY vs SELL) qat'iy mos kelishi shart!
-                    _sym_match = (_sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym) or ("XAU" in _sig_sym and "XAU" in _bp_sym))
+                    _sym_match = (_sig_sym in _bp_sym or _bp_sym.startswith(_sig_sym) or ("XAU" in _sig_sym and "XAU" in _bp_sym) or __import__("app.services.pairs", fromlist=["x"]).same_symbol(_sig_sym, _bp_sym))
                     _dir_match = (
                         _bp_type == _sig_dir
                         or (_sig_dir == "BUY" and _bp_type in ("0", "BUY"))
@@ -1060,7 +1060,7 @@ class SignalTracker:
                                     d_tkt = int(d.get("ticket") or 0)
 
                                     _t_match = bool(_sig_tickets and (d_pos in _sig_tickets or d_tkt in _sig_tickets))
-                                    _sym_match = (_sig_sym in d_sym or d_sym.startswith(_sig_sym) or ("XAU" in _sig_sym and "XAU" in d_sym))
+                                    _sym_match = (_sig_sym in d_sym or d_sym.startswith(_sig_sym) or ("XAU" in _sig_sym and "XAU" in d_sym) or __import__("app.services.pairs", fromlist=["x"]).same_symbol(_sig_sym, d_sym))
 
                                     if _sig_tickets:
                                         if _t_match:

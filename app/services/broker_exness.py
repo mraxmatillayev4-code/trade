@@ -848,7 +848,7 @@ class ExnessDirectBridge:
                 _matched = True
             else:
                 p_sym = str(p.get("symbol") or "").upper()
-                if target_sym and not (target_sym in p_sym or p_sym in target_sym or ("XAU" in target_sym and "XAU" in p_sym)):
+                if target_sym and not (target_sym in p_sym or p_sym in target_sym or ("XAU" in target_sym and "XAU" in p_sym) or __import__("app.services.pairs", fromlist=["x"]).same_symbol(target_sym, p_sym)):
                     continue
                 p_comm = str(p.get("comment") or "")
                 # v138: Izohni moslashuvchan tekshirish (SINO Lot2, SINO Lot2 BE, SINO...)

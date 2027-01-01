@@ -1189,7 +1189,8 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
 
         # USER QOIDASI (v187): Savdo FAQAT Oltinga (XAUUSD / Gold) bo'ladi!
         _sym_up = str(getattr(parsed, "symbol", "") or "").upper()
-        if _sym_up and not (_sym_up.startswith("XAU") or "GOLD" in _sym_up):
+        from app.services import pairs as _pairs21
+        if _sym_up and not (_sym_up.startswith("XAU") or "GOLD" in _sym_up or _pairs21.is_tradable(_sym_up)):
             try:
                 await record_read(session, rec, False)
             except Exception:  # noqa: BLE001
@@ -1206,14 +1207,13 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
         # bot "KUTILMOQDA" kartasi ko'paytirib yubormasligi shart.)
         try:
             _sym13 = str(getattr(parsed, "symbol", "") or "").upper()
-            if _sym13 and _sym13 not in ("XAUUSDT", "XAUUSD", "GOLD", "OLTIN"):
+            if _sym13 and _sym13 not in ("XAUUSDT", "XAUUSD", "GOLD", "OLTIN") and not _pairs21.is_tradable(_sym13):
                 logger.info("[CH] v13 faqat oltin: %s signali e'tiborsiz", _sym13)
                 return "non_gold"
         except Exception:  # noqa: BLE001
             pass
         try:
-            from app.services.market_hours import gold_market_open as _GMO125
-            _mo125, _mwhy125 = _GMO125()
+            _mo125, _mwhy125 = _pairs21.is_open(str(parsed.symbol or "XAUUSD"))
         except Exception as _mh125e:  # noqa: BLE001
             _mo125, _mwhy125 = True, f"tekshiruv xatosi ({type(_mh125e).__name__})"
         if not _mo125:

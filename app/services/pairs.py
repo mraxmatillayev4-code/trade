@@ -63,6 +63,44 @@ def is_open(sym: str, now=None) -> tuple[bool, str]:
     return False, _gs.gate(now)[1]
 
 
+def base(sym: str) -> str:
+    """Brokerdagi nomdan asosiy juftlik: BTCUSDm / BTCUSDT / BTC/USD -> BTCUSD; oltin -> XAUUSD."""
+    s = re.sub(r"[\s/_\-]", "", (sym or "").upper())
+    if not s:
+        return ""
+    if is_gold(s):
+        return "XAUUSD"
+    i = s.find("USD")
+    return s[:i + 3] if i > 0 else s
+
+
+def same_symbol(a: str, b: str) -> bool:
+    ba, bb = base(a), base(b)
+    return bool(ba) and ba == bb
+
+
+# 1 pip narxi (oltin 0.1). Qo'shimcha kriptolar uchun taxminiy qiymat — sozlash kerak (3-bosqich).
+PIP_SIZES = {"BTC": 1.0, "ETH": 0.1}
+
+
+def pip_size(sym: str) -> float:
+    if is_gold(sym):
+        return 0.1
+    b = base(sym)
+    coin = b[:-3] if b.endswith("USD") else b
+    if coin in PIP_SIZES:
+        return PIP_SIZES[coin]
+    return 0.01 if is_crypto(sym) else 0.0001
+
+
+def is_tradable(sym: str) -> bool:
+    """Savdo (signal/MT5) shu juftlik uchun ruxsat etilganmi: oltin yoki ro'yxatdagi qo'shimcha."""
+    if is_gold(sym):
+        return True
+    b = base(sym)
+    return any(base(x) == b for x in _extra)
+
+
 def _validate_sym_format(sym: str) -> str | None:
     if not sym:
         return "Juftlik nomi bo'sh."

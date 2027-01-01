@@ -237,7 +237,11 @@ def pip_size(symbol: str | None) -> float:
         return 0.1
     if "JPY" in sym:
         return 0.01
-    return 0.0001
+    try:  # v21: qo'shimcha juftliklar (kripto) uchun alohida pip
+        from app.services.pairs import pip_size as _pp_pip
+        return float(_pp_pip(sym))
+    except Exception:  # noqa: BLE001
+        return 0.0001
 
 
 def sanitize_channel_levels(direction: str, entry: float | None,
