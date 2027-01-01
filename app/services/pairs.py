@@ -48,9 +48,20 @@ def is_gold(sym: str) -> bool:
     return s in GOLD_ALIASES or s.startswith("XAU") or s == GOLD
 
 
+KNOWN_CRYPTO = {"BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "LTC", "DOT", "AVAX", "LINK", "TRX", "MATIC"}
+
+
 def is_crypto(sym: str) -> bool:
-    s = (sym or "").upper()
-    return s.endswith("USDT") and not is_gold(s)
+    """Kripto: USDT bilan tugaydi, yoki ma'lum kripto nomi (BTC, ETH...) + USD/USDT/USDm."""
+    s = re.sub(r"[\s/_\-]", "", (sym or "").upper())
+    if is_gold(s):
+        return False
+    if s.endswith("USDT"):
+        return True
+    for suf in ("USDM", "USD"):
+        if s.endswith(suf):
+            return s[: -len(suf)] in KNOWN_CRYPTO
+    return False
 
 
 def is_open(sym: str, now=None) -> tuple[bool, str]:

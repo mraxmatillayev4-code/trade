@@ -118,3 +118,13 @@ def test_v22_btc_levels_not_forced_to_gold_pip():
     # Oltin avvalgidek ishlaydi
     g = sizing.channel_signal_levels("SELL", 4600.0, 4605.0, [4597.0, 4595.0], symbol="XAUUSD")
     assert g["ok"], g
+
+
+def test_v23_btc_open_when_gold_closed_all_name_forms():
+    from datetime import datetime, timezone
+    holiday = datetime(2027, 1, 1, 13, 0, tzinfo=timezone.utc)  # 1-yanvar bayram: oltin yopiq
+    assert P.is_open("XAUUSD", holiday)[0] is False
+    for name in ("BTCUSD", "BTCUSDT", "BTCUSDm", "ETHUSD", "btc/usd"):
+        assert P.is_open(name, holiday)[0] is True, name
+    assert P.is_crypto("EURUSD") is False
+    assert P.is_crypto("XAUUSD") is False
