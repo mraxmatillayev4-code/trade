@@ -590,6 +590,13 @@ class SignalTracker:
                             price: float, notifier=None) -> bool:
         """Muddati tugagan signalni bozor narxida yopadi + natija kartasi."""
         try:
+            # v11: Exness MT5 faol bo'lsa, savdo va natija MT5 engine da — bu eski "muddat" xabari kerak emas
+            from app.services.exness_trader import ExnessTrader
+            if await ExnessTrader.is_exness_active(session):
+                signal.status = SignalStatus.EXPIRED.value
+                await session.commit()
+                logger.info("[TRACKER] #%s muddat: Exness egalik qiladi — xabar yuborilmadi", signal.id)
+                return True
             positions = await self._paper.open_positions(session, signal_id=signal.id)
             for i, p in enumerate(positions):
                 try:

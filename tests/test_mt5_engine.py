@@ -199,7 +199,7 @@ def test_group1_sl_hit_does_not_move_tp2_sl():
     assert s.get_trade(1)["state"] == TradeState.BE_SKIPPED.value
     assert b.positions_map[legs[2]["ticket"]].sl == 2990.0
     run(e.tick())
-    assert sum("TP1 guruhi TP dan tashqari" in m for m in msgs) == 1
+    assert sum("TP1 guruhi TP dan tashqari" in m for m in msgs) == 0  # v11: xabar yo'q
 
 
 def test_be_disabled_no_move():

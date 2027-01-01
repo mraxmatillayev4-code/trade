@@ -288,8 +288,7 @@ class TradeEngine:
                 pass  # v6: TP1 kartochkasi lot yopilish kartasi bilan birga keladi (takror xabar yo'q)
             elif all_g1_closed:
                 self.store.update_trade(sid, state=TradeState.BE_SKIPPED.value)
-                await self._say(f"ℹ️ Signal #{sid}: TP1 guruhi TP dan tashqari sabab bilan yopildi — "
-                                f"qolgan lotlar SL o'zgarmaydi")
+                pass  # v11: 'TP dan tashqari' xabari olib tashlandi — yakuniy karta sababni ko'rsatadi
             trade = self.store.get_trade(sid)
 
         # B. BE: TP2 guruhi lotlarining SL ini kirish narxiga surish / tasdiqlash
@@ -475,7 +474,9 @@ class TradeEngine:
                 st = trade["state"]
                 status = ("ok" if st == TradeState.BE_SET.value
                           else "failed" if st == TradeState.NEEDS_REVIEW.value else "pending")
-                be = {"status": status, "target": self._be_target(trade)}
+                g2 = next((x for x in legs if x["grp"] == 2 and x["state"] == LegState.OPEN.value), None)
+                target = self._leg_be_target(trade, g2) if g2 else self._be_target(trade)  # v11: lot 2 kirishi
+                be = {"status": status, "target": target}
             elif self.cfg.be_enabled and trade["state"] == TradeState.BE_SKIPPED.value:
                 be = {"status": "closed"}
             await self._say(cards.tp_card(
