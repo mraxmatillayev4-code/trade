@@ -32,7 +32,7 @@ _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
 OK_TTL = 3600.0          # muvaffaqiyatli yangilash: 1 soat
 RETRY_TTL = 900.0        # xato (429 ham): 15 daqiqa kutib qayta urinish
-RATE_LIMIT_TTL = 3600.0  # 429 bo'lsa: 1 soat kutish
+RATE_LIMIT_TTL = 1200.0  # v18: 429 bo'lsa: 20 daqiqa kutish (avval 1 soat)
 STORE_COMPONENT = "news_calendar_v14"  # bazada saqlanadi — restartdan keyin ham qoladi
 MAX_STALE = 48 * 3600.0  # shu vaqtdan keyin kesh "eskirgan" hisoblanadi
 

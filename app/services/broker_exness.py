@@ -200,12 +200,16 @@ class ExnessDirectBridge:
         if self.client and getattr(self.client, "is_connected", False):
             now = time.time()
             if now - self._last_ping > 60.0:
-                try:
-                    await asyncio.wait_for(self.client.ping(), timeout=5.0)
-                    self._last_ping = now
-                    return True
-                except Exception:
-                    logger.warning("[EXNESS] Ping ishlamadi, qayta ulanmoqda...")
+                # v18: bitta sekundlik uzilish uchun qayta ulanmaymiz — 12 s kutamiz, 1 marta qayta so'raymiz
+                for _p in range(2):
+                    try:
+                        await asyncio.wait_for(self.client.ping(), timeout=12.0)
+                        self._last_ping = time.time()
+                        return True
+                    except Exception:
+                        if _p == 0:
+                            await asyncio.sleep(3.0)
+                logger.warning("[EXNESS] Ping ishlamadi (2 urinish), qayta ulanmoqda...")
             else:
                 return True
         # v232: 3 marta qayta urinish

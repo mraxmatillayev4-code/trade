@@ -64,3 +64,11 @@ def test_v16_weekly_text_days_are_correct():
 def test_v17_unavailable_does_not_block_trading():
     import pathlib
     assert 'v17: kalendar yuklanmasa savdo' in pathlib.Path('app/services/news_filter.py').read_text(encoding='utf-8')
+
+
+def test_v18_ping_tolerance_and_news_backoff():
+    src = open("app/services/broker_exness.py", encoding="utf-8").read()
+    assert "v18: bitta sekundlik uzilish" in src
+    assert "timeout=12.0" in src
+    n = open("app/services/news_filter.py", encoding="utf-8").read()
+    assert "RATE_LIMIT_TTL = 1200.0" in n
