@@ -230,11 +230,6 @@ def fixed_line(per_lot: float, entry: float, sl: float,
 
 
 # ------------------------------------------------------------- v95: pip
-def is_gold_symbol(symbol: str | None) -> bool:
-    sym = (symbol or "").upper().strip()
-    return (not sym) or "XAU" in sym or "GOLD" in sym
-
-
 def pip_size(symbol: str | None) -> float:
     """1 pip narxi: oltin 0.1$, JPY 0.01, qolganlar 0.0001."""
     sym = (symbol or "").upper().strip()
@@ -242,11 +237,7 @@ def pip_size(symbol: str | None) -> float:
         return 0.1
     if "JPY" in sym:
         return 0.01
-    try:  # v21: qo'shimcha juftliklar (kripto) uchun alohida pip
-        from app.services.pairs import pip_size as _pp_pip
-        return float(_pp_pip(sym))
-    except Exception:  # noqa: BLE001
-        return 0.0001
+    return 0.0001
 
 
 def sanitize_channel_levels(direction: str, entry: float | None,
@@ -265,7 +256,7 @@ def sanitize_channel_levels(direction: str, entry: float | None,
         symbol = "XAUUSD"
     pip = pip_size(symbol)
     e = float(entry or 0)
-    if e > 500 and is_gold_symbol(symbol):  # v22: faqat oltinda 0.1 majburan; BTC o'z pipi bilan
+    if e > 500:
         pip = 0.1
     if e <= 0:
         return {"ok": False, "why": "kirish narxi yo'q"}
@@ -458,7 +449,7 @@ def channel_signal_levels(direction: str, entry: float | None,
         symbol = "XAUUSD"
     pip = pip_size(symbol)
     e = float(entry or 0)
-    if e > 500 and is_gold_symbol(symbol):  # v22: faqat oltinda 0.1 majburan; BTC o'z pipi bilan
+    if e > 500:
         pip = 0.1
     if e <= 0:
         return {"ok": False, "why": "kirish narxi yo'q"}

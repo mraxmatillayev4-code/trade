@@ -1189,8 +1189,7 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
 
         # USER QOIDASI (v187): Savdo FAQAT Oltinga (XAUUSD / Gold) bo'ladi!
         _sym_up = str(getattr(parsed, "symbol", "") or "").upper()
-        from app.services import pairs as _pairs21
-        if _sym_up and not (_sym_up.startswith("XAU") or "GOLD" in _sym_up or _pairs21.is_tradable(_sym_up)):
+        if _sym_up and not (_sym_up.startswith("XAU") or "GOLD" in _sym_up):
             try:
                 await record_read(session, rec, False)
             except Exception:  # noqa: BLE001
@@ -1207,13 +1206,14 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
         # bot "KUTILMOQDA" kartasi ko'paytirib yubormasligi shart.)
         try:
             _sym13 = str(getattr(parsed, "symbol", "") or "").upper()
-            if _sym13 and _sym13 not in ("XAUUSDT", "XAUUSD", "GOLD", "OLTIN") and not _pairs21.is_tradable(_sym13):
+            if _sym13 and _sym13 not in ("XAUUSDT", "XAUUSD", "GOLD", "OLTIN"):
                 logger.info("[CH] v13 faqat oltin: %s signali e'tiborsiz", _sym13)
                 return "non_gold"
         except Exception:  # noqa: BLE001
             pass
         try:
-            _mo125, _mwhy125 = _pairs21.is_open(str(parsed.symbol or "XAUUSD"))
+            from app.services.market_hours import gold_market_open as _GMO125
+            _mo125, _mwhy125 = _GMO125()
         except Exception as _mh125e:  # noqa: BLE001
             _mo125, _mwhy125 = True, f"tekshiruv xatosi ({type(_mh125e).__name__})"
         if not _mo125:
@@ -2099,9 +2099,8 @@ _RESULT_MARK = re.compile(
     r"(pips?|punkt|point|profit|foyda|zarar|natija|result|recap|oldik|oldi\b|"
     r"yopildi|hit\b|tp\s*\d?\s*(bajarildi|done|ok)|maqtov|rahmat|tabrik|"
     r"\+\s*\d{2,4}\s*%|\u2705|\u2705|\U0001F680|\U0001F525)", re.I)
-# v24: oddiy "(50 pip)" yozuvi natija emas — faqat belgili "+50 pip" / so'zlar natija hisoblanadi
 _RESULT_HARD = re.compile(
-    r"(natija|result|recap|\+\s*\d+\s*(pip|punkt|%|usd|\$)|"
+    r"(natija|result|recap|pips?\s*\+?|\+\s*\d+\s*(pip|punkt|%|usd|\$)|"
     r"oldik|foyda|profit|tabrik|maqtov|rahmat|yopildi|hit)", re.I)
 _NUM81 = re.compile(r"\b\d{3,5}(?:[.,]\d{1,3})?\b")
 

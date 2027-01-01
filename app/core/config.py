@@ -200,9 +200,8 @@ class Settings(BaseSettings):
 
     @property
     def symbol_list(self) -> list[str]:
-        # v20: oltin (XAUUSDT) doim birinchi; qo'shimcha juftliklar admin tugmasi orqali (app/services/pairs.py)
-        from app.services import pairs as _pairs
-        return _pairs.symbols()
+        # v13: FAQAT OLTIN (XAUUSD). Boshqa juftliklar kuzatilmaydi — env ham e'tiborga olinmaydi.
+        return ["XAUUSDT"]
 
     @property
     def timeframe_list(self) -> list[str]:

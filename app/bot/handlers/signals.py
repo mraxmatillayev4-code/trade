@@ -760,7 +760,7 @@ async def result_full_view(callback: CallbackQuery) -> None:
                 for d in _deals_all:
                     d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "")
                     d_time = float(d.get("time") or 0.0)
-                    if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or __import__("app.services.pairs", fromlist=["x"]).same_symbol(sig_canon, d_sym):
+                    if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym):
                         if d_time >= (sig_ts - 300):
                             _ex_deals.append(d)
     except Exception:
@@ -809,7 +809,7 @@ async def result_short_view(callback: CallbackQuery) -> None:
                 for d in _deals_all:
                     d_sym = str(d.get("symbol") or "").upper().replace("/", "").replace("_", "")
                     d_time = float(d.get("time") or 0.0)
-                    if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym) or __import__("app.services.pairs", fromlist=["x"]).same_symbol(sig_canon, d_sym):
+                    if ("XAU" in sig_canon and "XAU" in d_sym) or (sig_canon and sig_canon in d_sym):
                         if d_time >= (sig_ts - 300):
                             _ex_deals.append(d)
     except Exception:
