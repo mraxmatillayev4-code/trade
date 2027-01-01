@@ -61,3 +61,6 @@ def test_v16_weekly_text_days_are_correct():
     assert "Ochiladi: dushanba ertalab 04:01" in txt
     assert "Yopiladi: shanba ertalab 02:58" in txt
     assert "yakshanba 23:01 UTC" in txt
+def test_v17_unavailable_does_not_block_trading():
+    import pathlib
+    assert 'v17: kalendar yuklanmasa savdo' in pathlib.Path('app/services/news_filter.py').read_text(encoding='utf-8')

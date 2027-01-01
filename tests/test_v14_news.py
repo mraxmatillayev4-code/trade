@@ -43,14 +43,14 @@ def test_blocks_15_min_before_and_after_event():
     assert asyncio.run(nf.is_news_blocked("XAUUSDT"))[0] is False
 
 
-def test_unavailable_calendar_fails_closed(monkeypatch):
+def test_unavailable_calendar_warns_but_does_not_block(monkeypatch):
     nf._STATE.update({"events": [], "ok_at": 0.0, "weeks": set(), "next_try": 0.0, "loaded_db": True})
 
     async def boom():
         return [], set(), "ff_calendar_thisweek.json=429"
     monkeypatch.setattr(nf, "_fetch_all", boom)
     blocked, why = asyncio.run(nf.is_news_blocked("XAUUSDT"))
-    assert blocked and "kalendari yuklanmadi" in why
+    assert blocked is False  # v17: faqat ogohlantirish, savdo to'xtamaydi
 
 
 def test_429_backoff_does_not_hammer(monkeypatch):

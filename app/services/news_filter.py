@@ -217,8 +217,9 @@ async def is_news_blocked(symbol: str = "XAUUSDT", window_minutes: int = 15) -> 
     await refresh_news()
     ok, status = calendar_status()
     if not ok:
-        # Kalendar uzoq vaqt yuklanmadi — ehtiyot uchun yangi savdo to'xtatiladi
-        return True, f"yangiliklar kalendari yuklanmadi — ehtiyot ({status})"
+        # v17: kalendar yuklanmasa savdo TO'XTATILMAYDI — faqat ogohlantirish (log + xabar)
+        logger.warning("[NEWS] kalendar yo'q — yangilik filtri ishlamayapti (%s)", status)
+        return False, ""
     now_utc = datetime.now(timezone.utc)
     for ev in _STATE["events"]:
         diff_s = (now_utc - ev["dt_utc"]).total_seconds()
@@ -278,7 +279,8 @@ async def format_news_schedule() -> str:
     events = [e for e in _STATE["events"] if e["dt_utc"] >= now_utc - timedelta(hours=12)]
     events.sort(key=lambda e: e["dt_utc"])
     if not ok and not _STATE["events"]:
-        lines.append("⚠️ Kalendar yuklanmadi — yangiliklar ko'rsatilmaydi. Ehtiyot uchun yangi savdo to'xtatilgan.")
+        lines.append("⚠️ Kalendar yuklanmadi — yangilik filtri ishlamayapti. Savdo to'xtatilmaydi, "
+                     "lekin yangiliklarni o'zingiz tekshiring.")
     elif not events:
         lines.append("🟢 Yaqin kunlarda USD High Impact yangilik yo'q.")
     else:
