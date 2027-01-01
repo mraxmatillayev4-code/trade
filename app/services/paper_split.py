@@ -140,13 +140,8 @@ async def bucket_stats(session, user_id: int) -> dict:
             .order_by(PaperPosition.id))).scalars().all())
     out["acc"] = acc
 
-    # --- bot o'zi hisobi (sniper, user_id = -1) ---
+    # --- bot o'zi hisobi (eski sniper, user_id = -1) — v28: sniper o'chirildi ---
     sniper_uid = -1
-    try:
-        from app.services.sniper import SNIPER_USER_ID as _sid
-        sniper_uid = int(_sid)
-    except Exception:  # noqa: BLE001
-        pass
     sacc = await session.scalar(
         select(PaperAccount).where(PaperAccount.user_id == sniper_uid))
     srows: list = []
@@ -154,11 +149,7 @@ async def bucket_stats(session, user_id: int) -> dict:
         srows = list((await session.execute(
             select(PaperPosition).where(PaperPosition.user_id == sniper_uid)
             .order_by(PaperPosition.id))).scalars().all())
-        try:
-            from app.services.sniper import is_enabled
-            out["sniper_on"] = bool(await is_enabled(session))
-        except Exception:  # noqa: BLE001
-            out["sniper_on"] = False
+        out["sniper_on"] = False
     out["sniper_acc"] = sacc
 
     # --- signal_id → manba ---

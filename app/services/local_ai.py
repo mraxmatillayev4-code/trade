@@ -20,17 +20,12 @@ Nima qiladi (hammasi mahalliy, API key kerak emas):
       (56-50) = BUY (korpusda 23/23 tasdiqlangan). "BUYING NOW" kabi so'z
       shakllari ham o'qiladi. Natija fe'llari (kirdim/ciqdi/oldiyuuu), "doliv",
       "damni oling", "ertaga savdo qilamiz", so'roq so'zlari — QAT'IY rad.
-  6e) v93: SNIPER = HTF -> M1: 1d/4h/1h kuzatiladi, bitta tahlil M1 da, savdo M1 da.
-      (Eski xato tuzatildi: jonli shamlarda ustun "open_time", kod "time" deb
-      olardi -> KeyError -> sniper UMUMAN signal bermas edi.)
   6f) v93: SESSIYA QULFI — yangi versiya chiqqanda Telegram akkaunti chiqib
       ketmaydi (faqat bitta nusxa ulanadi; ikkinchisi kutadi).
   6g) v94: KANAL SIGNALI TEKSHIRILMAYDI — darhol bozor narxida ochiladi
       (zona kutish, drift va balans darvozalari kanal uchun olib tashlandi).
       "KIRISH BO'LMADI" / "SAVDO OCHILMADI" kartalari endi YUBORILMAYDI.
       Karta ikki xil: KANAL (tekshiruvsiz) va BOT O'ZI (SNR+ICT+SMC, M1).
-      Sniper endi bozordan kiradi; faqat London/NY seansida skan qiladi
-      (impuls >= 0.7 ATR): halol backtest 15 setup, WR 93.3%, +3.9R.
   7) Takror signallarni bosish (dedupe), ishonch balli
 
 Asosiy API:

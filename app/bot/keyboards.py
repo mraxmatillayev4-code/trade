@@ -17,10 +17,8 @@ from app.core.config import get_settings
 # bosilsa, handler xabar "kiri" deb ishlamaydi: holat tozalanib, tugma xabari
 # qayta ishlovga o'tadi (aiogram SkipHandler orqali).
 MENU_TEXTS: frozenset = frozenset({
-    "\U0001F3AF Sniper (oltin)", "\U0001F4CA Mening hisobim",
+    "\U0001F4CA Mening hisobim",
     "\U0001F4DE Admin bilan bog'lanish", "\U0001F4E6 Lot hajmi (hammasi uchun)",
-    "\U0001F50E Hoziroq tekshirish (skan)", "\U0001F534 Sniperni o'chirish",
-    "\U0001F7E2 Sniperni yoqish", "\u267B\uFE0F Sniper hisobni 50$ ga qaytarish",
     "\u2B05\uFE0F Orqaga", "\u2139\uFE0F Ma'lumot", "\u2699\uFE0F Sozlamalar",
     "\u2795 Qo'shish", "\u2796 O'chirish", "\u2B05\uFE0F Orqaga",
     "\U0001F464 Akkaunt", "\U0001F465 Odamlar soni",
@@ -67,7 +65,6 @@ def main_menu_reply(user_id: int | None = None) -> ReplyKeyboardMarkup:
     )
     kb.row(
         KeyboardButton(text="🔎 Jonli kuzatuv"),
-        KeyboardButton(text="🎯 Sniper (oltin)"),
     )
     kb.row(
         KeyboardButton(text="🤖 Avto-trade: yoqish/o'chirish"),
@@ -629,21 +626,6 @@ def mode_choice_kb() -> InlineKeyboardMarkup:
     kb.button(text="⬅️", callback_data="menu:settings")
     kb.adjust(2, 2)  # v114: Conservative + orqaga bir qatorda
     return kb.as_markup()
-
-def sniper_reply() -> ReplyKeyboardMarkup:
-    """v86: Sniper (oltin) boshqaruv tugmalari."""
-    from aiogram.types import ReplyKeyboardMarkup as _RKM
-    kb = ReplyKeyboardBuilder()
-    kb.row(KeyboardButton(text="\U0001F7E2 Sniperni yoqish"),
-           KeyboardButton(text="\U0001F534 Sniperni o'chirish"))
-    kb.row(KeyboardButton(text="\U0001F50E Hoziroq tekshirish (skan)"))
-    kb.row(KeyboardButton(text="\U0001F4E6 Lot hajmi (hammasi uchun)"),
-           KeyboardButton(text="\u267B\uFE0F Sniper hisobni 50$ ga qaytarish"))
-    kb.row(KeyboardButton(text="\u2B05\uFE0F Orqaga"))
-    return kb.as_markup(resize_keyboard=True, one_time_keyboard=False,
-                        is_persistent=False,
-                        input_field_placeholder="Sniper: yoqish / o'chirish / lot")
-
 
 def contact_admin_kb() -> InlineKeyboardMarkup:
     """v95: yagona tugma — ADMIN BILAN BOG'LANISH (user qoidasi)."""

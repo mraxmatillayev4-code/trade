@@ -129,7 +129,7 @@ _SKIP_TOK = {
     "profit", "signal", "free", "vip", "the", "and", "for", "from",
     "call", "put", "strong", "scalp", "swing", "intraday", "update",
     "tp", "sl", "open", "close", "price", "pair", "trade", "setup",
-    "limit", "lim", "zone", "zona", "sniper", "forex", "crypto", "fx",
+    "limit", "lim", "zone", "zona", "forex", "crypto", "fx",
     "analysis", "chart", "alert", "news", "premium", "daily", "weekly",
     "idea", "scalping", "intraday", "breakout", "bos", "choch", "fvg",
     "order", "block", "liquidity", "premium", "discount", "otc",

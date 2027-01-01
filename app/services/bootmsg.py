@@ -39,8 +39,6 @@ def build_text(cmds: list[str] | None = None) -> str:
         "\u2022 \U0001F3E6 <b>Broker</b>: /broker \u2014 MT5 (avval DEMO, keyin REAL).",
         "\u2022 \U0001F4E6 <b>Lot hajmi</b>: /lot \u2014 necha lotdan ochilishini "
         "O\u2019ZINGIZ belgilaysiz (risk foizi YO\u2019Q).",
-        "\u2022 \U0001F3AF <b>Sniper (oltin)</b>: /sniper \u2014 SNR+ICT+SMC "
-        "skaneri, alohida 50$ hisob (tugma bilan yoqiladi/o\u2019chiriladi).",
 
         "\u2022 \u26A1 <b>KANAL = ZONA KUTILADI (v95)</b>: kanal signaliga "
         "BOT STRATEGIYASI QO\u2018LLANMAYDI. Zona/narx AYTILGAN bo\u2018lsa "
@@ -69,7 +67,7 @@ def build_text(cmds: list[str] | None = None) -> str:
 "\u2022 \U0001F4E1 <b>BIR TUR SIGNAL (v109)</b>: \u00ABKANAL SIGNALI\u00BB / \u00ABBOT O\u2018ZI\u00BB bo\u2018linishi O\u2018CHIRILDI \u2014 hamma signallar bir turda, hisob BITTA. Signal kartasi FAQAT: kirish, TP lar (nechta bo\u2018lsa shunchasi), SL. Signal FAQAT kanal aniq <b>stop loss</b> aytsa yaratiladi \u2014 SL yo\u2018q post (reklama/broker, masalan JustMarkets posti) umuman signal bo\u2018lmaydi. TP aytilmasa SL nisbati 1:3/1:4/1:5; <b>2 lot ham OXIRGI TP</b> da yopiladi. Raqamlar HAR KUNI 1 dan. Hisobotlar ixcham (signallar, win rate, +/\u2212pip, $ natija). Kuza tush 15s \u2014 natija tezroq.\n"
         "\u2022 \U0001F465 <b>ODAMLAR SONI</b> va \U0001F4E2 <b>HAMMAGA XABAR</b> \u2014 yangi tugmalar: botga nechta odam kirganini ko\u2018rsatadi va ro\u2018yxatdagi barchaga bir bosishda xabar yuboradi (tasdiqlash bilan).\n"
         "\u2022 \U0001F4E1 <b>KANAL PARSE v107</b>: 5 kanal dumpi bilan tekshirildi - GOLD KING nuqtali format 16/16, gold_signals ENTER/STOP LOSS/TAKE PROFIT, anabel Goal/Target/Safe Stop Loss, lanafx Entry/SL - hammasi oqiladi. TP pip bilan yozilgan kanallar (TP1: 50 pip) endi narxga ogirildi (XAUUSD pip = 0.1). Natija postlari (TP HIT, PIPS PROFIT, Done) signal EMAS.\n"
-        "\u2022 \U0001F9DF <b>ZOMBI HIMOYASI (v106)</b>: signal nofaol bolsa ham ochiq qolgan lotlar va 48 soatdan eski ochiq lotlar AVTOMATIK bozor narxida yopiladi \u2014 3 kunlik ochiq bitim endi imkonsiz. Sniper narx ESKIRGAN bolsa (feed o\u2018lgan) bozordan kirmaydi. GOLD KING kabi nuqtali formatlar (BUYY.NOW.4422, TP\u00b9 4426, SLL 4412) lokal o\u2018qiladi. /aitest endi xato SABABIni (HTTP kod) va kalit prefiksini ko\u2018rsatadi.\n"
+        "\u2022 \U0001F9DF <b>ZOMBI HIMOYASI (v106)</b>: signal nofaol bolsa ham ochiq qolgan lotlar va 48 soatdan eski ochiq lotlar AVTOMATIK bozor narxida yopiladi \u2014 3 kunlik ochiq bitim endi imkonsiz. Bot narx ESKIRGAN bolsa (feed o\u2018lgan) bozordan kirmaydi. GOLD KING kabi nuqtali formatlar (BUYY.NOW.4422, TP\u00b9 4426, SLL 4412) lokal o\u2018qiladi. /aitest endi xato SABABIni (HTTP kod) va kalit prefiksini ko\u2018rsatadi.\n"
         "\u2022 \U0001F517 <b>AI ZANJIR (v104)</b>: signal o\u2018qish va /ai endi ZANJIR bilan ishlaydi: <b>GROQ</b> (mutlaqo bepul kalit, env GROQ_API_KEY) \u2192 <b>GEMINI</b> \u2192 LOKAL parser \u2014 biri ishlamasa ikkinchisi davom etadi. Yangi <b>/aitest</b> buyrug\u2018i zanjirni JONLI tekshiradi (kalit, javob, tezlik, namuna signal) va VERSIYAni ko\u2018rsatadi \u2014 deploy yangilanganmi shundan bilasiz.\n"
         "\u2022 \U0001F6D1 <b>KARTA TOZALIGI (v103)</b>: savdo ochilmagan signal uchun NATIJA kartasi YUBORILMAYDI (bekor/rad/muddat \u2014 faqat log). /ai endi DOIM javob beradi: Gemini cheklanganda ham lokal holat xulosasi chiqadi; ishlaydigan model avtomatik tanlanadi (gemini-flash-latest).\n"
         "\u2022 \U0001F916 <b>GEMINI AI (v102)</b>: lokal parser o\u2018qiy olmagan postni Gemini Flash o\u2018qiydi (user kaliti, tekin) — signal bitta ham qolib ketmaydi. Adminda <b>/ai</b> buyrug\u2018i va \u00AB\U0001F916 AI suhbat\u00BB tugmasi: bot holati, ko\u2018rayotgan narsalari va muammolar haqida jonli javob.\n"
@@ -79,10 +77,6 @@ def build_text(cmds: list[str] | None = None) -> str:
         "\u2022 \U0001F4EC <b>SIGNAL YETKAZISH (v98)</b>: ADMIN signalni DOIM oladi \u2014 bitta ham qolmaydi, karta hozirgidek to\u2018liq. Rad etilgan signallar hech kimga bormaydi. Ro\u2018yxatdagi userlarga ODDIY karta: BUY/SELL, coin, timeframe, kirish, SL, TP1..TP5. Har /start bosgan user (bazaga BIR marta yoziladi) har 2 kunda 1 BEPUL signal + natijasini oladi.\n"
         "\u2022 \U0001F4CA <b>USER HISOBI</b>: ro\u2018yxatdagi userda admin tugmalari KO\u2018RINMAYDI \u2014 faqat \u00ABMening hisobim\u00BB (limiti, nechta signal olgani, nechtasi g\u2018alaba, jami foyda pip) va \u00ABAdmin bilan bog\u2018lanish\u00BB.\n"
         "\u2022 \U0001F4E2 <b>BROADCAST KUCHAYDI</b>: matn, rasm, video, fayl \u2014 bitta bosishda hammaga; matnli xabarga inline tugma (havola) qo\u2018shiladi.\n"
-        "\u2022 \U0001F916 <b>SNIPER KUCHAYTIRILDI (v94)</b>: endi bozordan "
-        "kiradi (zona kutish yo\u2018q), faqat London (06-10) va Nyu-York "
-        "(12-16 UTC) seansida skan qiladi, impuls >= 0.7 ATR. Halol backtest: "
-        "15 setup, g\u2018alaba 93.3%, +3.9R (oldingi 41 setup, 80.5%, +2.2R).\n"
         "\u2022 \U0001F9E0 <b>KUCHLI O\u2018QISH (v93)</b>: signal bo\u2018lib "
         "yozilsa ham yig\u2018iladi \u2014 \u00AB04-00\u00BB keyin \u00ABBuy\u00BB, "
         "\u00ABBuy scalp 47-44\u00BB keyin \u00AB37sl\u00BB. Darajalar tartibi "
@@ -90,10 +84,6 @@ def build_text(cmds: list[str] | None = None) -> str:
         "(56-50) = BUY. \u00ABBUYING NOW\u00BB kabi shakllar ham o\u2018qiladi. "
         "Natija (\u00ABkirdim\u00BB, \u00AB65pip ciqdi\u00BB), \u00ABdoliv\u00BB, "
         "\u00ABdamni oling\u00BB, ertangi reja va savollar \u2014 signal EMAS.\n"
-        "\u2022 \U0001F3AF <b>SNIPER: HTF \u2192 M1 (v93)</b>: bot 1d / 4h / 1h ni "
-        "kuzatadi, bitta tahlilni <b>M1</b> da qiladi va savdoni ham M1 da ochadi. "
-        "Eski xato tuzatildi (shu sababli bot o\u2018zi hech signal bermagan edi). "
-        "<b>/skan</b> \u2014 hozir tekshiradi va nima ko\u2018rganini yozadi.\n"
         "\u2022 \U0001F510 <b>AKKAUNT CHIQIB KETMAYDI (v93)</b>: versiya "
         "yangilanganda ikki nusxa bir sessiyani ishlatib, Telegram uni o\u2018chirar "
         "edi. Endi qulf bor \u2014 faqat bitta nusxa ulanadi, ikkinchisi kutadi.\n"
@@ -131,7 +121,7 @@ def build_text(cmds: list[str] | None = None) -> str:
         "\u2022 Natija (WIN/LOSE) kartasi ham qisqa \u2014 to'liq tafsilot \u00AB\U0001F4D6 To'liq "
         "tafsilot\u00BB tugmasida.",
         "\u2022 \U0001F4E6 <b>LOT QO\u2019LDA</b>: hajm BITTA umumiy sozlama \u2014 "
-        "<b>/lot</b> (risk foizi YO\u2019Q). Kanal signallari ham, sniper ham shu "
+        "<b>/lot</b> (risk foizi YO\u2019Q). Kanal signallari ham shu "
         "lotdan ochiladi (2 lot: Lot1 + Lot2).",
         "\u2022 TP har doim AYNAN TP narxida, SL esa bozor narxida (gap bo'lsa) \u2014 "
         "brokerdagidek.",

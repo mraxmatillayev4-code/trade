@@ -59,8 +59,6 @@ _cmds = [
     ("tozalash", "🧹 Hammasini tozalash (noldan)"),
     ("broker", "🏦 Broker (MT5 demo/real) ulash"),
     ("db", "💾 /DB - bazani yuklab olish (Supabase/Neon)"),
-    ("sniper", "🎯 Sniper (oltin): HTF kuzatuv + M1 savdo - 50$ alohida hisob"),
-    ("skan", "🔎 Sniperni HOZIR tekshirish (1 skan + nima ko'rgani)"),
     ("lot", "📦 Lot hajmi - necha lotdan ochilishini o'zingiz belgilaysiz"),
     ("risk", "📦 /lot bilan bir xil (eski nom)"),
     ("calc", "🧮 Lot/pip kalkulyatori (oltin) - admin: lot->pip->$"),
@@ -396,22 +394,6 @@ class Application:
             from app.services import offline
             await offline.loop(self.notifier)
 
-        async def sniper_task() -> None:
-            """v86: oltin bo'yicha SNR+ICT+SMC sniper skaneri (60 s)."""
-            try:
-                from app.services import sniper as _SN
-                from app.database.session import async_session_factory as _sf
-                async with _sf() as _s:
-                    _on = await _SN.refresh(_s)
-                    await _SN.ensure_account(_s)
-                    from app.services import lot_settings as _LS
-                    _lot = await _LS.get(_s, _SN.SNIPER_USER_ID)
-                logger.info("[SNIPER] holat=%s \u00b7 $%.0f hisob \u00b7 lot=%.2f",
-                            "YONIQ" if _on else "O'CHIQ", _SN.SNIPER_BALANCE, _lot)
-                await _SN.loop(self)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("[SNIPER] start: %s", exc)
-
         async def persist_tasks() -> None:
             """v83: zaxira faylini Telegramga yuborish (startup + har 24 soat)."""
             from app.services import persist
@@ -678,8 +660,6 @@ class Application:
         # v85: baza sog'ligi + offline navbat
         self._scheduler_tasks.append(asyncio.create_task(_guarded("db-health", db_health_task)(), name="db-health"))
         self._scheduler_tasks.append(asyncio.create_task(_guarded("offline-queue", offline_task)(), name="offline-queue"))
-        # v86: SNR+ICT+SMC sniper (oltin) skaneri
-        self._scheduler_tasks.append(asyncio.create_task(_guarded("sniper", sniper_task)(), name="sniper"))
 
         # v116: TEZKOR TIK — zona/SL/TP tekshiruvi 15 s siklni kutmasdan (2 s).
         async def fast_tick_task() -> None:
