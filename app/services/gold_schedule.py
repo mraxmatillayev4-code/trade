@@ -110,3 +110,53 @@ def gate(now: datetime | None = None) -> tuple[bool, str, float]:
     wake = left - PRE_OPEN_MIN * 60
     tash = nxt + timedelta(hours=5)
     return False, (f"bozor yopiq — keyingi ochilish {tash:%d.%m %H:%M} (Toshkent)"), wake
+
+
+def next_close(now: datetime | None = None) -> datetime | None:
+    """Joriy ochiq sessiyaning keyingi yopilish vaqti (UTC). Yopiq bo'lsa None."""
+    dt = _to_utc(now).replace(second=0, microsecond=0)
+    if not is_open(dt):
+        return None
+    probe = dt
+    for _ in range(14 * 24 * 60):
+        probe += timedelta(minutes=1)
+        if not is_open(probe):
+            return probe
+    return None
+
+
+def holidays_upcoming(now: datetime | None = None) -> list[str]:
+    """Kelgusi bayram kunlari (YYYY-MM-DD), saralangan."""
+    today = _to_utc(now).strftime("%Y-%m-%d")
+    return sorted(d for d in (_HOLIDAYS | _extra_holidays()) if d >= today)
+
+
+def to_tashkent(dt: datetime) -> datetime:
+    return dt.astimezone(timezone(timedelta(hours=5)))
+
+
+def weekly_text(now: datetime | None = None) -> str:
+    """Toshkent vaqtida haftalik jadval (joriy DST holati bo'yicha)."""
+    dt = _to_utc(now)
+    shift = -60 if us_dst(dt) else 0
+    def hm(m):
+        m = (m + 24 * 60 * 10) % (24 * 60)
+        return f"{m // 60:02d}:{m % 60:02d}"
+    # UTC -> Toshkent (+5 soat = +300 daqiqa)
+    open_sun = hm(23 * 60 + 1 + shift + 300)
+    close_fri = hm(21 * 60 + 58 + shift + 300)
+    brk_s = hm(21 * 60 + 58 + shift + 300)
+    brk_e = hm(23 * 60 + shift + 300)
+    return (f"Ochiladi: yakshanba {open_sun} (Toshkent, dushanba ertalab)\n"
+            f"Yopiladi: juma {close_fri} (Toshkent, shanba ertalab)\n"
+            f"Kunlik tanaffus: {brk_s}–{brk_e} (dushanba–payshanba)")
+
+
+def closed_reason(now: datetime | None = None) -> str:
+    """Yopiq bo'lsa sababi (bayram / hafta oxiri / kunlik tanaffus)."""
+    dt = _to_utc(now)
+    if dt.strftime("%Y-%m-%d") in (_HOLIDAYS | _extra_holidays()):
+        return "bayram kuni — butun kun yopiq"
+    if dt.weekday() in (5, 6) or (dt.weekday() == 4):
+        return "hafta oxiri"
+    return "kunlik tanaffus"
