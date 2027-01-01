@@ -44,3 +44,11 @@ def test_channel_and_tracker_sources_compile():
         py_compile.compile(f, doraise=True)
     src = open("app/services/tracker.py", encoding="utf-8").read()
     assert "signal.is_active = False  # v13" in src
+
+
+def test_v15_close_reason_fits_db_column():
+    import re
+    src = open("app/services/tracker.py", encoding="utf-8").read()
+    for m in re.finditer(r'close_reason = "([^"]*)"', src):
+        assert len(m.group(1)) <= 24, m.group(1)
+    assert "await session.rollback()  # v15" in src

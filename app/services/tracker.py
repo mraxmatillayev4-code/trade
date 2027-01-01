@@ -596,7 +596,7 @@ class SignalTracker:
                 signal.status = SignalStatus.EXPIRED.value
                 signal.is_active = False  # v13: qayta tekshirilmasin (log sikli tuzatildi)
                 signal.closed_at = datetime.now(timezone.utc)
-                signal.close_reason = "Exness MT5 egalik qiladi (bot yopmaydi)"
+                signal.close_reason = "Exness egalik qiladi"
                 await session.commit()
                 self._finished_signals.add(int(signal.id or 0))
                 logger.info("[TRACKER] #%s muddat: Exness egalik qiladi — xabar yuborilmadi", signal.id)
@@ -652,6 +652,10 @@ class SignalTracker:
             return True
         except Exception as exc:  # noqa: BLE001
             logger.exception("[TRACKER] expiry xatosi #%s: %s", getattr(signal, "id", "?"), exc)
+            try:
+                await session.rollback()  # v15: buzilgan sessiya keyingi barcha so'rovlarni to'xtatmasin
+            except Exception:  # noqa: BLE001
+                pass
             return False
 
     async def sweep_expired(self, session: AsyncSession, symbol: str | None = None,
@@ -730,7 +734,7 @@ class SignalTracker:
                         logger.warning("[TRACKER] rad fill: %s", exc)
                 signal.status = SignalStatus.CANCELLED.value
                 signal.is_active = False
-                signal.close_reason = "RAD: darajalar kirishga mos emas (v99)"
+                signal.close_reason = "RAD: darajalar (v99)"
                 signal.closed_at = datetime.now(timezone.utc)
                 await session.commit()
                 logger.warning("[TRACKER] #%s v99 RAD (tick): SL teskari "
