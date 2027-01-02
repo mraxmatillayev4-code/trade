@@ -18,8 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.symbols import full_label
 from app.database.models.signal import Signal, SignalConfirmation
 from app.core.logging import get_logger
-from app.database.models.paper import PaperAccount
-from app.services.paper_split import signal_bucket
 
 logger = get_logger(__name__)
 
@@ -247,25 +245,8 @@ async def _channel_lines(session: AsyncSession, created: list[Signal]) -> list[s
 
 
 def _source_split(created: list, closed: list) -> dict:
-    """v92: signal manbasi bo'yicha (KANAL / OZI) qisqa xulosa."""
-    try:
-        from app.services.paper_split import signal_bucket
-    except Exception:  # noqa: BLE001
-        return {"line": ""}
-    k = [s for s in created if signal_bucket(s) == "KANAL"]
-    o = [s for s in created if signal_bucket(s) == "OZI"]
-    kc = [s for s in closed if signal_bucket(s) == "KANAL"]
-    oc = [s for s in closed if signal_bucket(s) == "OZI"]
-    kw = sum(1 for s in kc if (s.r_multiple or 0) > 0.05)
-    ow = sum(1 for s in oc if (s.r_multiple or 0) > 0.05)
-    kr = sum(s.r_multiple or 0 for s in kc)
-    orr = sum(s.r_multiple or 0 for s in oc)
-    def _wr(w, n):
-        return f" WR {w / n * 100:.0f}%" if n else ""
-    return {"line": (f"   📡 Kanal: <b>{len(k)}</b> ({len(kc)} yopilgan{_wr(kw, len(kc))}"
-                     f" | {kr:+.1f}R)  |  🤖 Bot o‘zi: <b>{len(o)}</b> "
-                     f"({len(oc)} yopilgan{_wr(ow, len(oc))} | {orr:+.1f}R)"),
-            "kanal": len(k), "ozi": len(o)}
+    """v31: virtual kanal/o'zi bo'linishi olib tashlangan — xulosa yo'q."""
+    return {"line": ""}
 
 
 async def _exness_deals_for_period(session: AsyncSession, start_utc: datetime, end_utc: datetime) -> list[dict]:
@@ -356,33 +337,7 @@ async def _paper_3(session, user_id, acc, *, full: bool = False,
             return ["💰 Jami natija: <b>0.00$</b>" + bal_txt]
         return [f"💰 Jami natija: <b>{float(ex_pnl):+,.2f}$</b>{bal_txt}"]
 
-    pnl = None
-    try:
-        from sqlalchemy import func as _fn
-        from app.database.models.paper import PaperPosition
-        stmt = select(_fn.sum(PaperPosition.realized_pnl)).where(
-            PaperPosition.status == "CLOSED")
-        if user_id is not None:
-            stmt = stmt.where(PaperPosition.user_id == user_id)
-        if since is not None:
-            stmt = stmt.where(PaperPosition.closed_at >= since)
-        if until is not None:
-            stmt = stmt.where(PaperPosition.closed_at <= until)
-        pnl = await session.scalar(stmt)
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("[REPORT] paper pnl: %s", exc)
-
-    if not bal_txt:
-        _acc = acc
-        if _acc is None and user_id is not None:
-            _acc = await session.scalar(
-                select(PaperAccount).where(PaperAccount.user_id == user_id))
-        if _acc is not None:
-            bal_txt = f"  ·  hisob <b>${float(_acc.balance or 0):,.2f}</b>"
-
-    if pnl is None:
-        return ["💰 Natija: —" + bal_txt]
-    return [f"💰 Jami natija: <b>{float(pnl or 0.0):+,.2f}$</b>{bal_txt}"]
+    return ["💰 Natija: —" + bal_txt]
 
 
 async def build_report(
@@ -463,36 +418,7 @@ async def build_report(
             sig_line = "📨 Exness bitimlari: <b>0 ta</b>"
     else:
         sig_line = f"📨 Signallar: <b>{len(created)} ta</b>{_sig_summary}"
-        try:
-            from sqlalchemy import select as _sel128, func as _fn128  # noqa: F401
-            from app.database.models.paper import PaperPosition as _PP128
-            _stmt128 = (
-                _sel128(_PP128)
-                .where(_PP128.closed_at >= start_utc, _PP128.closed_at <= end_utc,
-                       _PP128.realized_pnl.isnot(None))
-                .limit(4000)
-            )
-            if user_id is not None:
-                _stmt128 = _stmt128.where(_PP128.user_id == user_id)
-            _lots128 = list((await session.execute(_stmt128)).scalars().all())
-            if _lots128:
-                _lot_win = sum(1 for p in _lots128 if float(p.r_multiple or 0) > 0.05)
-                _lot_lose = sum(1 for p in _lots128 if float(p.r_multiple or 0) < -0.05)
-                _lot_be = sum(1 for p in _lots128 if -0.05 <= float(p.r_multiple or 0) <= 0.05)
-                _lot_n = len(_lots128)
-                if _lot_lose == 0 and _lot_win > 0:
-                    _wr_str = "100% zararsiz"
-                elif (_lot_win + _lot_lose) > 0:
-                    _pct = (_lot_win / (_lot_win + _lot_lose)) * 100.0
-                    _wr_str = f"{_pct:.0f}%"
-                else:
-                    _wr_str = "0%"
-
-                _be_info = f" · ⚪️ BE: {_lot_be}" if _lot_be > 0 else ""
-                _wr_line128 = (f"🎯 Win rate (lot kesimida): <b>{_wr_str}</b>  "
-                               f"(🟢 TP: {_lot_win}{_be_info} · 🔴 Zarar: {_lot_lose})")
-        except Exception:  # noqa: BLE001
-            _wr_line128 = None
+        _wr_line128 = None  # v31: lot kesimidagi WR virtual edi — olib tashlandi
 
         _pp = [_pips_of(s) for s in closed]
         _win_pips = sum(x for x in _pp if x > 0)
@@ -728,13 +654,8 @@ async def build_full_report(session, period: str, user_id=None, target_date=None
     _money: dict[int, float] = {}
     if closed:
         try:
-            from sqlalchemy import func as _fn
-            from app.database.models.paper import PaperPosition as _PP
-            _rows = (await session.execute(
-                select(_PP.signal_id, _fn.sum(_PP.realized_pnl))
-                .where(_PP.signal_id.in_([s.id for s in closed]))
-                .group_by(_PP.signal_id))).all()
-            _money = {int(r[0]): float(r[1] or 0.0) for r in _rows}
+            from app.services.mt5_stats import trade_money_map
+            _money = trade_money_map([int(s.id) for s in closed])
         except Exception as exc:  # noqa: BLE001
             logger.debug("[REPORT] har signal $: %s", exc)
     for s in closed[:25]:
@@ -776,35 +697,6 @@ async def build_full_report(session, period: str, user_id=None, target_date=None
                 side = d.get("type") or "BUY"
                 emo = "🟢" if prof > 0.05 else ("🔴" if prof < -0.05 else "⚪️")
                 L.append(f"  {emo} #{d.get('ticket')} {sym} {side} {lot} lot -> <b>{prof:+,.2f}$</b>")
-    elif user_id is not None:
-        acc = await session.scalar(select(PaperAccount).where(PaperAccount.user_id == user_id))
-        L.append("━" * 20)
-        L += await _paper_3(session, user_id, acc, since=start_utc, until=end_utc)
-        L.append("<b>💵 QOG'OZ HISOB (sizning — umumiy sozlamalar)</b>")
-        if acc:
-            pnl = acc.balance - acc.initial_balance
-            pnl_pct = (pnl / acc.initial_balance * 100) if acc.initial_balance else 0
-            tr, wn, ls = int(acc.total_trades or 0), int(acc.total_wins or 0), 0
-            try:
-                from app.paper_trading.engine import PaperEngine
-                st = await PaperEngine().trade_stats(session, user_id)
-                tr, wn, ls = int(st["trades"]), int(st["wins"]), int(st["losses"])
-            except Exception as exc:  # noqa: BLE001
-                ls = max(0, tr - wn)
-                logger.debug("[REPORT] trade_stats: %s", exc)
-            losses_acc = ls if ls else max(0, tr - wn)
-            awr = (wn / tr * 100) if tr else 0
-            L.append(f"💵 Balans: <b>${acc.balance:,.2f}</b> / boshlang'ich ${acc.initial_balance:,.2f}")
-            L.append(f"📈 Foyda: <b>{pnl:+,.2f}$ ({pnl_pct:+.1f}%)</b>")
-            L.append(f"📊 Bitimlar: {tr} (🏆{wn} / 💥{losses_acc}) WR {awr:.0f}%")
-            L.append(f"🤖 Avto-trade: {'YOQILGAN ✅' if acc.auto_trade_enabled else 'o\'chiq ❌'}")
-            if acc.paused_by_circuit:
-                L.append("⛔️ Himoya: 3 ketma-ket zarar — avto-trade PAUZA qilingan!")
-            else:
-                L.append(f"🔁 Ketma-ket zarar: {acc.consecutive_losses}/3")
-        else:
-            L.append("  ℹ️ Hisob hali ochilmagan.")
-
     L.append("━" * 20)
     L.append("<i>Bu tahliliy statistika — moliyaviy tavsiya emas.</i>")
     return "\n".join(L)

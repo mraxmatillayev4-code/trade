@@ -43,7 +43,7 @@ def test_channel_and_tracker_sources_compile():
               "app/services/gold_schedule.py", "app/services/market_hours.py"):
         py_compile.compile(f, doraise=True)
     src = open("app/services/tracker.py", encoding="utf-8").read()
-    assert "signal.is_active = False  # v13" in src
+    assert "signal.is_active = False" in src  # v31: muddat signali yopiladi
 
 
 def test_v15_close_reason_fits_db_column():
@@ -51,7 +51,7 @@ def test_v15_close_reason_fits_db_column():
     src = open("app/services/tracker.py", encoding="utf-8").read()
     for m in re.finditer(r'close_reason = "([^"]*)"', src):
         assert len(m.group(1)) <= 24, m.group(1)
-    assert "await session.rollback()  # v15" in src
+    assert "await session.rollback()" in src  # v31: expire_signal xatoda rollback
 
 
 def test_v16_weekly_text_days_are_correct():

@@ -105,6 +105,38 @@ async def _schema_matches(conn) -> bool:
     return True
 
 
+LEGACY_PAPER_TABLES = ("paper_positions", "paper_accounts")  # v31: virtual savdo jadvallari
+
+
+async def drop_legacy_paper_tables(conn) -> list[str]:
+    """v31: virtual (paper) savdo jadvallarini o'chiradi. Idempotent: yo'q bo'lsa xato bermaydi.
+
+    Boshqa jadvallarga tegmaydi. Faqat LEGACY_PAPER_TABLES ro'yxatidagi nomlar.
+    """
+    from sqlalchemy import text
+
+    dropped: list[str] = []
+    for name in LEGACY_PAPER_TABLES:
+        if conn.dialect.name == "postgresql":
+            exists = (await conn.execute(text(
+                "SELECT 1 FROM information_schema.tables "
+                "WHERE table_schema='public' AND table_name=:tn"
+            ), {"tn": name})).first()
+            if exists:
+                await conn.execute(text(f"DROP TABLE {name} CASCADE"))
+                dropped.append(name)
+        else:
+            exists = (await conn.execute(text(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=:tn"
+            ), {"tn": name})).first()
+            if exists:
+                await conn.execute(text(f"DROP TABLE {name}"))
+                dropped.append(name)
+    if dropped:
+        logger.warning("[DB-v31] virtual savdo jadvallari o'chirildi: %s", ", ".join(dropped))
+    return dropped
+
+
 async def init_db() -> None:
     """Jadvallarni yaratadi; begona/eski sxema aniqlansa butunlay toza qayta yaratadi."""
     from app.database import models  # noqa: F401  (modellar metadata'ga yuklanadi)
@@ -112,6 +144,7 @@ async def init_db() -> None:
     logger.info("===== DB INIT %s =====", DB_INIT_VERSION)
 
     async with engine.begin() as conn:
+        await drop_legacy_paper_tables(conn)
         if engine.dialect.name == "postgresql":
             ok = await _schema_matches(conn)
             if not ok:

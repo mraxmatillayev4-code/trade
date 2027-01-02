@@ -21,9 +21,6 @@ async def wipe_trades_and_history() -> dict:
         res = await session.execute(text("DELETE FROM signal_confirmations;"))
         stats["signal_confirmations"] = res.rowcount if hasattr(res, "rowcount") else 0
 
-        res = await session.execute(text("DELETE FROM paper_positions;"))
-        stats["paper_positions"] = res.rowcount if hasattr(res, "rowcount") else 0
-
         res = await session.execute(text("DELETE FROM user_deliveries;"))
         stats["user_deliveries"] = res.rowcount if hasattr(res, "rowcount") else 0
 
@@ -44,22 +41,6 @@ async def wipe_trades_and_history() -> dict:
             text("DELETE FROM system_logs WHERE component NOT IN ('channels', 'tg_session', 'tg_api', 'tg_auth');")
         )
         stats["system_logs"] = res.rowcount if hasattr(res, "rowcount") else 0
-
-        # Paper accountni tozalash: foydalanuvchi belgilagan boshlang'ich balansga qaytarish
-        await session.execute(text("""
-            UPDATE paper_accounts 
-            SET balance = initial_balance, total_realized_pnl = 0.0, 
-                total_trades = 0, total_wins = 0, consecutive_losses = 0, 
-                paused_by_circuit = FALSE, auto_trade_enabled = TRUE
-            WHERE user_id > 0;
-        """))
-        await session.execute(text("""
-            UPDATE paper_accounts 
-            SET balance = 0.0, initial_balance = 0.0, total_realized_pnl = 0.0, 
-                total_trades = 0, total_wins = 0, consecutive_losses = 0, 
-                paused_by_circuit = FALSE, auto_trade_enabled = FALSE
-            WHERE user_id <= 0;
-        """))
 
         await session.commit()
 

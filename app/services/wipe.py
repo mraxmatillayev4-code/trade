@@ -9,7 +9,6 @@ from __future__ import annotations
 from sqlalchemy import delete, func, select, text
 
 from app.core.logging import get_logger
-from app.database.models.paper import PaperAccount, PaperPosition
 from app.database.models.signal import Signal, SignalConfirmation
 from app.database.models.stats import StrategyStat
 from app.database.models.system import SystemLog
@@ -28,8 +27,6 @@ SAQLANADI = (SESSION_COMPONENT, API_COMPONENT)
 SEQUENCES = (
     "signals_id_seq",
     "signal_confirmations_id_seq",
-    "paper_positions_id_seq",
-    "paper_accounts_id_seq",
 )
 
 
@@ -62,10 +59,8 @@ async def wipe_all(*, drop_channels: bool = True) -> dict:
     # 1) Virtual savdo + signallar (avval bog'langan jadvallar)
     async with async_session_factory() as session:
         for model, key in (
-            (PaperPosition, "paper_positions"),
             (SignalConfirmation, "signal_confirmations"),
             (Signal, "signals"),
-            (PaperAccount, "paper_accounts"),
         ):
             res[key] = await _count(session, model)
             await session.execute(delete(model))
@@ -106,7 +101,6 @@ def report_text(res: dict) -> str:
         "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501",
         f"\U0001F4CA signallar: <b>{int(res.get('signals') or 0)}</b> ta o'chirildi (raqamlash \u21161 dan boshlanadi)",
         f"\U0001F4CB tasdiqlar: {int(res.get('signal_confirmations') or 0)}",
-        f"\U0001F4BC paper pozitsiya: {int(res.get('paper_positions') or 0)}, hisob: {int(res.get('paper_accounts') or 0)}",
         f"\U0001F4C8 statistika qatorlari: {int(res.get('statistika') or 0)} (kanal statistikasi ham)",
     ]
     if ch_dropped:

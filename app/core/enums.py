@@ -94,11 +94,6 @@ class MTFAlignment(str, enum.Enum):
     NONE = "NONE"              # yuqori timeframe ma'lumoti yo'q
 
 
-class PaperStatus(str, enum.Enum):
-    OPEN = "OPEN"
-    CLOSED = "CLOSED"
-
-
 class TradeResult(str, enum.Enum):
     WIN = "WIN"
     LOSS = "LOSS"

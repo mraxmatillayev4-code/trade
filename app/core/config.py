@@ -132,7 +132,6 @@ class Settings(BaseSettings):
     entry_wait_minutes: int = 60          # v124: 15 / 30 / 60 / 120; standart 60 daq
     entry_cooldown_minutes: int = 15      # SL dan keyin qarama-qarshi tomonga tanaffus
     contract_size: float = 100.0          # 1 lot XAU = 100 oz (pul = narx farqi x 100 x lot)
-    paper_initial_balance: float = 10_000.0
 
     # --- Signal qoidalari ---
     # Cooldown qisqa: ko'p signal chiqishiga to'sqinlik qilmaydi (pastki chegara ~10,

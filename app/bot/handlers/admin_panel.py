@@ -114,8 +114,7 @@ async def cb_adm_audit(cb: CallbackQuery, state) -> None:
     await cb.message.answer(
         "📜 <b>Audit jurnali</b>\n"
         "Boshqa admin nima qilsa, super-admin Telegram'da ANIQ xabar oladi:\n"
-        "• 🟢/🔴 Paper avto-trade yoqish/o'chirish\n"
-        "• ☁️ MetaaAPI ulash · 💻 Lokal ko'prik ulash · 🔗 Uzish\n"
+                "• ☁️ MetaaAPI ulash · 💻 Lokal ko'prik ulash · 🔗 Uzish\n"
         "• ➕/➖ Admin qo'shish/o'chirish\n"
         "• ⚙️ Risk/lot sozlamalarini o'zgartirish\n\n"
         "Yozuvlar SystemLog da 'audit' komponentida saqlanadi.",
@@ -262,12 +261,9 @@ async def cmd_tozalash(message: Message) -> None:
         except Exception:  # noqa: BLE001
             pass
         sig_cnt = st.get("signals", 0)
-        pos_cnt = st.get("paper_positions", 0)
         await wait_msg.edit_text(
             "🧹 <b>TOZALASH MUVAFFAQIYATLI YAKUNLANDI!</b>\n\n"
             f"🗑 Eski signallar o'chirildi: <b>{sig_cnt}</b> ta\n"
-            f"🗑 Eski savdolar (lotlar) o'chirildi: <b>{pos_cnt}</b> ta\n"
-            "💰 Virtual hisob: <b>10,000$</b> toza holatga qaytarildi\n"
             "✅ <b>Kanallar va Telegram akkaunt 100% saqlab qolindi!</b>\n\n"
             "🔒 <b>Suv belgisi hozirgi oxirgi postga qo'yildi:</b>\n"
             "Bot endi eski xabarlarni MUTLAQO o'qimaydi — faqat yangi kelgan signallarni o'qiydi.",

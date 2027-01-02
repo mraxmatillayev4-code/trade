@@ -160,6 +160,11 @@ class ExnessTrader:
             cfg = {}
         engine = _get_engine(bridge, cfg)
         await engine.tick()
+        try:
+            from app.services.mt5_signal_sync import sync_closed_signals
+            await sync_closed_signals(session)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[MT5-SYNC] natija yozilmadi: %s", exc)
 
     @classmethod
     async def manual_be(cls, session, signal_id: int) -> dict[str, Any]:

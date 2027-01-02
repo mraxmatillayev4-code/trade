@@ -290,7 +290,6 @@ Bot o'zi broker bilan gaplashmaydi; aloqa KO'PRIK orqali bo'ladi:
 3. ISHLASH TARTIBI
    • Signal kelganda bot MT5 ga ochish buyrug'ini yuboradi (Lot1 0.50, Lot2 0.50).
    • Jonli kuzatuvda «✅ Yopish — foyda ol» bosilsa — MT5 da ham yopiladi.
-   • Bot hisobi (paper) baribir yuritiladi — taqqoslab ko'rasiz.
 
 4. XAVFSIZLIK
    • REAL hisobni keyinroq ulang; avval DEMO da sinab ko'ring.

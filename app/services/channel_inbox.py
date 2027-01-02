@@ -44,7 +44,6 @@ from app.services.channel_store import (
 logger = get_logger(__name__)
 
 _candles = None
-_paper = None
 _tracker = None
 _notifier = None
 _settings: Settings | None = None
@@ -168,9 +167,9 @@ async def _diag_skip(src: str, key, sample: str) -> None:
 
 # ===========================================================================
 
-def bind(candles, paper, tracker, notifier, settings: Settings) -> None:
-    global _candles, _paper, _tracker, _notifier, _settings
-    _candles, _paper, _tracker, _notifier, _settings = candles, paper, tracker, notifier, settings
+def bind(candles, tracker, notifier, settings: Settings) -> None:
+    global _candles, _tracker, _notifier, _settings
+    _candles, _tracker, _notifier, _settings = candles, tracker, notifier, settings
 
 
 # ============ v70: XABAR XOTIRASI (bir xil xabar qayta ishlanmasin) ============
@@ -526,21 +525,6 @@ async def flatten(session, *, symbol: str | None, price: float,
             continue
 
         try:
-            if _paper is not None:
-                for i, pos in enumerate(await _paper.open_positions(session, signal_id=old.id)):
-                    use = fill
-                    if loss:
-                        stop = float(getattr(pos, "sl", 0) or old.sl or 0) or 0.0
-                        if stop > 0:
-                            use = stop  # v65: minus STOP narxigacha hisoblanadi
-                    try:
-                        await _paper.apply_fill(
-                            session, pos, use, portion=0.0, is_final=True,
-                            exit_price_for_remaining=use, count_trade=(i == 0),
-                            reason=("SL (kanal)" if loss else ("TP (kanal)" if profit else "BEKOR (kanal)")),
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("[CH] paper yopish: %s", exc)
             if loss:
                 await crud.close_signal(
                     session, old, status=SignalStatus.SL_HIT,
@@ -588,17 +572,6 @@ async def flatten(session, *, symbol: str | None, price: float,
                     closed_at=datetime.now(timezone.utc),
                 )
             )
-            from app.core.enums import PaperStatus
-            from app.database.models.paper import PaperPosition
-            paper_sym_filter = PaperPosition.symbol.in_(["XAUUSD", "XAUUSDm", "XAUUSDT", "GOLD"]) if is_gold else (PaperPosition.symbol == sm)
-            await session.execute(
-                update(PaperPosition)
-                .where(paper_sym_filter, PaperPosition.status == PaperStatus.OPEN.value)
-                .values(
-                    status=PaperStatus.CLOSED.value,
-                    closed_at=datetime.now(timezone.utc),
-                )
-            )
             await session.commit()
         except Exception as exc:  # noqa: BLE001
             logger.warning("[CH] flatten update: %s", exc)
@@ -606,23 +579,6 @@ async def flatten(session, *, symbol: str | None, price: float,
                 await session.rollback()
             except Exception:  # noqa: BLE001
                 pass
-    if _paper is not None:
-        try:
-            for pos in await _paper.open_positions(session, symbol=sm):
-                fill = px if px > 0 else float(pos.entry or 0)
-                if loss:
-                    fill = float(getattr(pos, "sl", 0) or fill) or fill
-                try:
-                    await _paper.apply_fill(
-                        session, pos, fill, portion=0.0, is_final=True,
-                        exit_price_for_remaining=fill, count_trade=False,
-                        reason=("SL (kanal)" if loss else "BEKOR (kanal)"),
-                    )
-                    n += 1
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("[CH] leftover: %s", exc)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[CH] leftover list: %s", exc)
     return n
 
 
@@ -974,7 +930,7 @@ async def _run(*, ch: dict, text: str, image_bytes, msg_id: int,
             elif n and _notifier is not None:
                 try:
                     await _notifier.send_event(
-                        f"📂 <b>{sm}</b> — paper yopildi (kanal / admin)."
+                        f"📂 <b>{sm}</b> — kanal / admin orqali yopildi."
                     )
                 except Exception:  # noqa: BLE001
                     pass
@@ -1380,12 +1336,6 @@ async def _ensure_schema(session, force: bool = False) -> str:
         except Exception:  # noqa: BLE001
             pass
         try:
-            from app.database.models.paper import PaperAccount, PaperPosition
-            models.append(PaperAccount)
-            models.append(PaperPosition)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
             from app.database.models.app_setting import AppSetting
             models.append(AppSetting)
         except Exception:  # noqa: BLE001
@@ -1446,18 +1396,8 @@ async def _ensure_schema(session, force: bool = False) -> str:
 
 # ==========================================================================
 
-async def _active_signals_count(session, direction: str | None = None) -> int:
-    """v62/v67: bir vaqtda ochiq signallar soni (ochiq lotlar + faol signal yozuvlari).
-
-    v67: `direction` berilsa — FAQAT shu yo'nalishdagi signallar sanaladi
-    ("BUY" yoki "SELL"). Sell va Buy alohida hisoblanadi.
-    """
-    from sqlalchemy import func, select
-
 async def _active_signals_count(session, direction: str | None = None,
                                 symbol: str | None = None) -> int:
-    from app.core.enums import PaperStatus
-    from app.database.models.paper import PaperPosition
     from app.database.models.signal import Signal
 
     # v224: Exness MT5 — YAGONA HAQIQAT MANBAI (Ground Truth)!
@@ -1484,21 +1424,19 @@ async def _active_signals_count(session, direction: str | None = None,
 
     n = 0
     try:
-        q = select(func.count(func.distinct(PaperPosition.signal_id))).where(
-            PaperPosition.status == PaperStatus.OPEN.value,
-            PaperPosition.signal_id.isnot(None),
-        )
-        if direction:
-            q = q.where(PaperPosition.direction == direction)
-        if symbol:
-            if is_gold:
-                q = q.where(PaperPosition.symbol.in_(symbols_gold))
-            else:
-                q = q.where(PaperPosition.symbol == symbol)
-        r = await session.execute(q)
-        n = int(r.scalar() or 0)
+        from app.services.mt5_view import open_trades_view
+        for t in open_trades_view():
+            if direction and str(t.get("side", "")).upper() != str(direction).upper():
+                continue
+            ts = str(t.get("symbol", "")).upper()
+            if symbol:
+                if is_gold and not any(g in ts for g in ("XAU", "GOLD")):
+                    continue
+                if not is_gold and ts != str(symbol).upper():
+                    continue
+            n += 1
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[CH] ochiq lotlar sanovi: %s", exc)
+        logger.warning("[CH] MT5 ochiq bitimlar sanovi: %s", exc)
     try:
         q2 = select(func.count(Signal.id)).where(
             Signal.is_active.is_(True),
@@ -1588,24 +1526,8 @@ async def _users_for_signal(session, settings) -> list[int]:
 
 async def _affordable(session, user_ids: list[int], entry: float, sl: float,
                       settings) -> list[int]:
-    """v84: 0.01 lot bilan riski ham budjetga sig'maydigan hisoblarni olib tashlaydi."""
-    from app.engine import entry as _EN
-    from app.paper_trading.engine import PaperEngine
-    ok_ids: list[int] = []
-    pe = PaperEngine()
-    for uid in user_ids or []:
-        try:
-            acc = await pe.get_account(session, uid)
-            rp = getattr(acc, "risk_percent", None) or getattr(settings, "risk_percent", 0.5)
-            g = _EN.balance_gate(float(getattr(acc, "balance", 0) or 0), float(rp),
-                                 entry, sl,
-                                 contract=float(getattr(settings, "contract_size", 100.0) or 100.0))
-            if g["ok"]:
-                ok_ids.append(uid)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[CH] balans tekshiruvi %s: %s", uid, exc)
-            ok_ids.append(uid)
-    return ok_ids
+    """Balans darvozasi endi MT5 (Exness) tomonida; bu yerda filtr yo'q."""
+    return list(user_ids or [])
 
 
 async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
@@ -1694,7 +1616,7 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
                 # narx zona ICHIGA qaytganda shu zonadan kiriladi.
                 # Masofa cheklovi YO'Q (2-a), muddat — Toshkent kuni oxirigacha
                 # (1-a), xabardorlik kartasi YUBORILADI (3-ha).
-                if _oshti115 and str(ch.get("kind", "")) != "manual":
+                if _oshti115:  # v31: aniqlanmagan 'ch' o'rniga (NameError tuzatildi)
                     # v142: Narx allaqachon SL dan o'tib ketgan bo'lsa (bozor SL dan narida) —
                     # 245 daqiqa kutish NOTO'G'RI! Setup allaqachon buzilgan/eskirgan!
                     # Signal darhol BEKOR QILINADI (karta yuborilmaydi, kutish yo'q).
@@ -2001,30 +1923,6 @@ async def _apply_entry_plan(session, signal, parsed, settings, df=None) -> str:
     except Exception as exc:  # noqa: BLE001
         logger.warning("[CH] balans guruhi: %s", exc)
         ids, ok_ids = [], []
-    if False:   # v94: balans darvozasi OLIP TASHLANDI (savdo har doim ochiladi)
-        from app.engine import entry as _E2
-        _one = ids[0]
-        _txt = ""
-        try:
-            from app.paper_trading.engine import PaperEngine as _PE
-            _acc = await _PE().get_account(session, _one)
-            _g = _E2.balance_gate(float(getattr(_acc, "balance", 0) or 0),
-                                  float(getattr(_acc, "risk_percent", 0.5) or 0.5),
-                                  signal.entry, signal.sl,
-                                  contract=float(getattr(settings, "contract_size", 100.0) or 100.0))
-            _txt = _g["text"]
-        except Exception:  # noqa: BLE001
-            _txt = "0.01 lot bilan risk budjetdan katta"
-        signal.entry_status = "CANCELLED"
-        signal.entry_skip = ("balans yetmaydi: " + _txt)[:160]
-        signal.status = SignalStatus.CANCELLED.value
-        signal.is_active = False
-        signal.close_reason = "BALANS YETMAYDI"
-        signal.closed_at = datetime.now(timezone.utc)
-        await session.commit()
-        logger.warning("[CH] #%s BALANS YETMAYDI: %s", signal.id, signal.entry_skip)
-        return "no"
-
     if plan.fill_now:
         fill = EN.fill_price(direction, plan.low, plan.high, ref) or plan.level
         # v99: entry ALMASHDI (bozor narxi) — SL/TP ni YANGI kirishga
@@ -2591,22 +2489,7 @@ async def _save(session, ch: dict, parsed, settings: Settings, src: str,
             return "ok"
         logger.warning("[CH] ExnessTrader ijro qila olmadi: %s", exec_res.get("reason"))
         await ExnessTrader.mark_failed(session, signal, exec_res.get("reason") or "xato")
-        return "mt5_failed"  # Exness ulangan: virtual (paper) savdo ochilmaydi
-
-    if _paper is not None:
-        try:
-            db_ids = await crud.get_all_active_users(session)
-            user_ids = _recipient_ids(settings, db_ids)
-            if not user_ids:
-                logger.error("[CH] paper: user/admin id yo'q")
-            else:
-                n_open = await _paper.open_for_signal(session, signal, user_ids)
-                logger.info("[CH] avto-trade #%s → %d lot  users=%s",
-                            signal.id, n_open, user_ids)
-                if n_open <= 0:
-                    logger.error("[CH] paper 0 lot #%s (avto-trade o'chiq yoki pauza?)", signal.id)
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("[CH] paper: %s", exc)
+        return "mt5_failed"  # Exness ulangan: savdo ochilmadi
 
     logger.info("[CH] SIGNAL #%s %s %s %s via %s entry=%s sl=%s",
                 signal.id, symbol, timeframe, direction.value, src,

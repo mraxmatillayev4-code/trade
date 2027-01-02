@@ -6,7 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.database.models.paper import PaperAccount
 from app.database.models.stats import StrategyStat
 from app.database.models.symbol import Symbol
 

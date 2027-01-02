@@ -26,7 +26,7 @@ ABOUT = (
     "• 15 tagacha signal kanal (matn + rasm/OCR)\n"
     "• TP aytilmasa SL nisbatida 1:3/1:4/1:5; 2 lot eng oxirgi TP da yopiladi\n"
     "• G'alaba/mag'lubiyat xabarlari avvalgidek\n"
-    "• Paper (virtual) $10,000 — 🤖 Avto-trade yoqilsa bitim ochiladi\n"
-    "• Haqiqiy pul ishlatilmaydi\n\n"
+    "• Savdo Exness MT5 hisobingizda avtomatik ochiladi\n"
+    "• Savdo haqiqiy Exness MT5 hisobida (real pul)\n\n"
     "⚠️ Bozor yuqori xavfli. Signallar moliyaviy tavsiya emas."
 )

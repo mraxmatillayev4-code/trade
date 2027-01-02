@@ -28,7 +28,6 @@ from app.market.binance_ws import BinanceWebSocket
 from app.market.candle_manager import CandleManager
 from app.market.gold_rest import GoldRest, needs_mexc
 from app.notifications.telegram import TelegramNotifier
-from app.paper_trading.engine import PaperEngine
 from app.services.pipeline import AnalysisPipeline
 from app.services.tracker import SignalTracker
 
@@ -44,7 +43,6 @@ _cmds = [
     ("aitest", "🧪 AI jonli test — zanjir (Groq/Gemini/lokal) tekshiruvi"),
     ("kuzat", "🔎 Jonli kuzatuv (narx, R darajalar)"),
     ("natija", "📋 Oxirgi WIN/LOSE natijalar"),
-    ("hisob", "💼 Virtual (paper) hisob"),
     ("akkaunt", "👤 Telegram akkaunt ulash"),
     ("qr", "🔳 Akkauntni QR bilan ulash"),
     ("forget", "🚪 Akkauntni uzish"),
@@ -80,14 +78,13 @@ class Application:
         self.rest = BinanceRest(self.settings)
         self.gold = GoldRest()                      # MEXC — oltin (XAUUSDT) manbasi
         self.candles = CandleManager(self.settings, self.rest, gold_rest=self.gold)
-        self.paper = PaperEngine()
-        self.tracker = SignalTracker(self.paper, self.settings)
+        self.tracker = SignalTracker(self.settings)
         self.notifier = TelegramNotifier()
         self.pipeline = AnalysisPipeline(
-            self.settings, self.candles, self.paper, self.tracker, self.notifier
+            self.settings, self.candles, self.tracker, self.notifier
         )
         from app.services.channel_inbox import bind as bind_channels
-        bind_channels(self.candles, self.paper, self.tracker, self.notifier, self.settings)
+        bind_channels(self.candles, self.tracker, self.notifier, self.settings)
         self.cache = RedisCache(self.settings.redis_url)
         self._scheduler_tasks: list[asyncio.Task] = []
         self._ws: BinanceWebSocket | None = None
@@ -592,13 +589,6 @@ class Application:
                     if n:
                         logger.info("[TRACKER] muddati tugagan %d signal yopildi", n)
                     # v106: zombi lotlar (signal nofaol bo'lsa ham ochiq qolgan)
-                    try:
-                        m = await self.paper.sweep_orphans(
-                            session, price_lookup=self.price_for)
-                        if m:
-                            logger.warning("[PAPER] v106 zombi %d lot yopildi", m)
-                    except Exception as exc:  # noqa: BLE001
-                        logger.warning("[PAPER] v106 sweep: %s", exc)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("[TRACKER] expiry loop: %s", exc)
                 await asyncio.sleep(max(60, int(self.settings.expiry_sweep_seconds)))

@@ -4,7 +4,6 @@ from app.database.models.app_setting import AppSetting
 from app.database.models.backtest import Backtest
 from app.database.models.candle import Candle
 from app.database.models.delivery import UserDelivery
-from app.database.models.paper import PaperAccount, PaperPosition
 from app.database.models.signal import Signal, SignalConfirmation
 from app.database.models.stats import StrategyStat
 from app.database.models.symbol import Symbol
@@ -16,8 +15,6 @@ __all__ = [
     "AppSetting",
     "Backtest",
     "Candle",
-    "PaperAccount",
-    "PaperPosition",
     "Signal",
     "SignalConfirmation",
     "StrategyStat",

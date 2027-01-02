@@ -14,7 +14,6 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.database.session import async_session_factory
 from app.market.candle_manager import CandleManager, validate_candles
-from app.paper_trading.engine import PaperEngine
 from app.services.tracker import SignalTracker
 
 logger = get_logger(__name__)
@@ -22,11 +21,10 @@ logger = get_logger(__name__)
 
 class AnalysisPipeline:
     def __init__(self, settings: Settings, candle_manager: CandleManager,
-                 paper_engine: PaperEngine, tracker: SignalTracker,
+                 tracker: SignalTracker,
                  notifier=None) -> None:
         self._settings = settings
         self._candles = candle_manager
-        self._paper = paper_engine
         self._tracker = tracker
         self._notifier = notifier
 
@@ -104,9 +102,7 @@ class AnalysisPipeline:
                                         df: pd.DataFrame) -> None:
         async with async_session_factory() as session:
             from sqlalchemy import select
-            from app.core.enums import PaperStatus
             from app.database import crud
-            from app.database.models.paper import PaperPosition
             from app.database.models.signal import Signal
 
             try:
@@ -120,13 +116,10 @@ class AnalysisPipeline:
                 raise
             by_id = {s.id: s for s in open_signals}
             try:
-                ids = list((await session.execute(
-                    select(PaperPosition.signal_id).where(
-                        PaperPosition.symbol == symbol,
-                        PaperPosition.status == PaperStatus.OPEN.value,
-                        PaperPosition.signal_id.isnot(None),
-                    )
-                )).scalars().all())
+                # v31: ochiq bitimlar MT5 (Exness) store'dan
+                from app.services.mt5_view import open_trades_view
+                ids = [int(t["signal_id"]) for t in open_trades_view()
+                       if str(t.get("symbol", "")) == symbol and t.get("signal_id")]
                 ids = [i for i in ids if i and i not in by_id]
                 if ids:
                     extra = list((await session.execute(

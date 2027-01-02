@@ -928,7 +928,7 @@ def format_result(signal: Signal, paper_rows: list | None = None,
         "💵 <b>JAMI NATIJA</b>",
         *jami_lines,
         f"📥 Kirish: <b>{fmt_price(entry)}</b>   🏁 Chiqish: <b>{fmt_price(close)}</b>\n━━━━━━━━━━━━━━━━",
-        "⚡️ <b>Real Exness MT5 savdosi — kvitansiya tasdiqlangan.</b>" if is_exness else "<i>Paper (virtual) natija — moliyaviy tavsiya emas.</i>",
+        "⚡️ <b>Real Exness MT5 savdosi — kvitansiya tasdiqlangan.</b>" if is_exness else "<i>Natija — moliyaviy tavsiya emas.</i>",
     ]
     return "\n".join(lines)
 
@@ -1235,11 +1235,11 @@ class TelegramNotifier:
         _ref = admins[0] if admins else (wl[0] if wl else None)
         if _ref is not None:
             try:
-                from app.paper_trading.engine import PaperEngine
+                from app.services import broker as _brk
                 from app.services import lot_settings as _LS
                 async with _session() as s2:
-                    acc = await PaperEngine().get_account(s2, _ref)
-                    _bal = float(getattr(acc, "balance", 0) or 0)
+                    _bcfg = await _brk.load_cfg(s2)
+                    _bal = float((_bcfg or {}).get("balance") or 0)
                     _lot = await _LS.get(s2, _ref)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("[NOTIFY] hisob/lot o'qilmadi: %s", exc)
@@ -1285,18 +1285,7 @@ class TelegramNotifier:
 
         from sqlalchemy import select
         from app.bot.keyboards import collapse_kb
-        from app.database.models.paper import PaperPosition
         rows = []
-        try:
-            async with _session() as session:
-                stmt = (
-                    select(PaperPosition)
-                    .where(PaperPosition.signal_id == signal.id)
-                    .order_by(PaperPosition.id)
-                )
-                rows = list((await session.execute(stmt)).scalars().all())
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[NOTIFY] paper natija: %s", exc)
         # v128 FIX: xabar ADMIN ga yuboriladi, shuning uchun "Virtual hisob"
         # va karta raqamlari qat'iy ADMIN ning hisobi bo'yicha bo'lishi SHART!
         # Aks holda bazadagi boshqa birinchi qatorning 10,000$ balansi ko'rsatilib qolardi.

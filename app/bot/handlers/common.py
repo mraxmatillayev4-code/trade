@@ -32,7 +32,6 @@ _SKIP_LOGIN = {
     "🏦 Broker",
     "🗓 Hisobotlar",
     "💰 Balansni o'rnatish",
-    "🤖 Avto-trade: yoqish/o'chirish",
     "⚙️ Sozlamalar",
     "ℹ️ Ma'lumot",
     "☰ Menyu",
@@ -109,14 +108,6 @@ async def cmd_start(message: Message, state) -> None:
     await state.clear()
     from app.core.access import claim_admin
     admin = await claim_admin(uid)
-    if uid:
-        try:
-            from app.paper_trading.engine import PaperEngine
-            from app.database.session import async_session_factory
-            async with async_session_factory() as session:
-                await PaperEngine().get_account(session, uid)
-        except Exception:  # noqa: BLE001
-            pass
     if not admin and uid:
         # v95: oddiy user — faqat kontakt tugma (ro'yxatda bo'lsa signal keladi)
         from app.services import access as _ACC
@@ -160,7 +151,6 @@ async def cmd_start(message: Message, state) -> None:
         )
     await message.answer(
         MENU_READY + extra +
-        "\n🤖 Avto-trade <b>yoqilgan</b> — yangi signallar virtual hisobda ochiladi.\n"
         "\n⌨️ Pastdagi klaviatura <b>yashirinadigan</b> — uni pastga surib yig'ib qo'ysangiz "
         "bo'ladi, xohlaganda qayta ochasiz.\n"
         "<i>Commandlar ro'yxati: input yonidagi ☰ (yoki «/» belgisi).</i>",
@@ -1160,20 +1150,6 @@ async def _ai_context(session, uid: int | None = None, prompt: str = "") -> str:
                 except Exception:
                     pass
 
-            # Bazadagi oxirgi yopilgan bitimlar (PaperPosition - FAQAT alohida virtual qism uchun!)
-            db_closed = []
-            try:
-                from app.database.models.paper import PaperPosition
-                from app.core.enums import PaperStatus
-                db_closed = list((await session.scalars(
-                    select(PaperPosition)
-                    .where(PaperPosition.status == PaperStatus.CLOSED.value)
-                    .order_by(PaperPosition.id.desc())
-                    .limit(6)
-                )).all())
-            except Exception:
-                pass
-
             # Ochiq bitimlar
             if b_poss:
                 tot_floating = sum(float(p.get("profit") or 0.0) for p in b_poss)
@@ -1267,19 +1243,6 @@ async def _ai_context(session, uid: int | None = None, prompt: str = "") -> str:
                 f"{poss_str} | {today_str}{past_str}"
             )
 
-            # v208: Virtual paper trading bitimlari FAQAT alohida qism sifatida ko'rsatiladi (Exness ga aralashtirilmaydi!)
-            if db_closed:
-                p_parts = []
-                for p in db_closed[:4]:
-                    lot_sz = round(float(p.qty_total or 0.0) / 100.0, 2)
-                    pnl_val = float(p.realized_pnl or 0.0)
-                    p_parts.append(
-                        f"{p.symbol} {p.direction} {lot_sz} lot -> {pnl_val:+.2f}$ ({p.close_reason or 'yopildi'})"
-                    )
-                parts.append(
-                    "Botning ichki VIRTUAL Paper Trading (Demo test) tarixi (DIQQAT: Bu REAL Exness hisobi EMAS, botning ichki test simulyatsiyasi!): "
-                    + "; ".join(p_parts)
-                )
         else:
             parts.append("Ulangan Exness hisobi: broker ulanmagan yoki sozlanmagan")
     except Exception:
@@ -1317,14 +1280,10 @@ async def _ai_context(session, uid: int | None = None, prompt: str = "") -> str:
     # 4.2. Xavfsizlik va filtr sozlamalari
     try:
         from app.services import user_settings as _US
-        from app.database.models.paper import PaperAccount
         us = await _US.get(session, uid)
-        acc = await session.scalar(select(PaperAccount).where(PaperAccount.user_id == uid))
-        r_pct = float(acc.risk_percent or 1.0) if acc else 1.0
-        auto_tr = bool(acc.auto_trade_enabled) if acc else False
         parts.append(
-            f"Xavfsizlik va rejim sozlamalari: Avto-savdo = {'YOQILGAN 🟢 (faol)' if auto_tr else 'TO\'XTATILGAN 🔴'}, "
-            f"Risk foizi = {r_pct}%, Rejim = {us.mode}, "
+            f"Xavfsizlik va rejim sozlamalari: "
+            f"Rejim = {us.mode}, "
             f"Faqat kuchli signallar = {us.strong_only}, Faqat BUY = {us.buy_only}, Faqat SELL = {us.sell_only}"
         )
     except Exception:
@@ -1360,6 +1319,7 @@ async def _ai_context(session, uid: int | None = None, prompt: str = "") -> str:
     try:
         from app.services import channel_feed as _cf
         matched_channel = None
+        import re
         p_low = (prompt or "").lower()
         p_words = [w.strip() for w in re.findall(r"[a-zA-Z0-9_]+", p_low) if len(w) >= 3]
         if channels:
@@ -1769,27 +1729,6 @@ async def _execute_ai_actions(session, uid: int, text: str, prompt: str = "", me
                 en = params.get("enable", "true").lower() in ("true", "1", "yes", "yoq")
                 await _ES.save(session, entry_enabled=en)
                 report.append(f"Limit kirish rejimi: <b>{'YOQILDI 🟢' if en else 'OCHILDI ⚪️'}</b>")
-
-            elif act == "AUTO_TRADE":
-                from app.database.models.paper import PaperAccount
-                acc = await session.scalar(select(PaperAccount).where(PaperAccount.user_id == uid))
-                if acc:
-                    en = params.get("enable", "true").lower() in ("true", "1", "yes", "yoq")
-                    acc.auto_trade_enabled = en
-                    if en:
-                        acc.consecutive_losses = 0
-                        acc.paused_by_circuit = False
-                    await session.commit()
-                    report.append(f"Avto-savdo: <b>{'YOQILDI 🟢' if en else 'TO\'XTATILDI 🔴'}</b>")
-
-            elif act == "SET_RISK":
-                from app.database.models.paper import PaperAccount
-                acc = await session.scalar(select(PaperAccount).where(PaperAccount.user_id == uid))
-                r_val = _safe_flt(params.get("risk"))
-                if acc and r_val is not None:
-                    acc.risk_percent = r_val
-                    await session.commit()
-                    report.append(f"Risk darajasi: <b>{r_val}%</b> ga o'rnatildi")
 
             elif act == "SET_MODE":
                 from app.services import user_settings as _US
@@ -2287,7 +2226,7 @@ async def _execute_ai_actions(session, uid: int, text: str, prompt: str = "", me
                     await channel_watcher.sync_watermarks_to_latest()
                 except Exception:
                     pass
-                report.append(f"Baza tozalandi ({st.get('signals', 0)} signal, {st.get('paper_positions', 0)} bitim o'chirildi, suv belgisi surildi) 🧹")
+                report.append(f"Baza tozalandi ({st.get('signals', 0)} signal, suv belgisi surildi) 🧹")
 
             elif act == "ADD_CHANNEL":
                 from app.services.channel_store import add_channel
@@ -2302,21 +2241,6 @@ async def _execute_ai_actions(session, uid: int, text: str, prompt: str = "", me
                 if key:
                     ok, msg = await remove_channel(session, key)
                     report.append(f"Kanal o'chirish: {msg}")
-
-            elif act == "CLOSE_ALL":
-                from app.database.models.paper import PaperPosition
-                from datetime import datetime, timezone
-                positions = list((await session.scalars(
-                    select(PaperPosition).where(PaperPosition.status == "OPEN")
-                )).all())
-                now_dt = datetime.now(timezone.utc)
-                count = len(positions)
-                for p in positions:
-                    p.status = "CLOSED"
-                    p.closed_at = now_dt
-                    p.close_reason = "AI_CLOSE"
-                await session.commit()
-                report.append(f"Barcha ochiq bitimlar yopildi: <b>{count} ta bitim</b>")
 
             elif act in ("GET_NEWS", "SHOW_NEWS"):
                 from app.services.news_filter import format_news_schedule

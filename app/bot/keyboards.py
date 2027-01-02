@@ -30,7 +30,7 @@ MENU_TEXTS: frozenset = frozenset({
     "\U0001F510 Access (ro'yxat)", "\U0001F525 Signallar",
     "\U0001F534 Conservative", "\U0001F5D3 Haftalik hisobot",
     "\U0001F5D3 Hisobotlar", "\U0001F7E1 Balanced", "\U0001F7E2 Aggressive",
-    "\U0001F916 AI suhbat", "\U0001F916 Avto-trade: yoqish/o'chirish",
+    "\U0001F916 AI suhbat",
     "\U0001F9EE Kalkulyator", "\u2716\uFE0F Bekor qilish",
     "\U0001F4B2 Narx",
     "\U0001F6E1 Adminlar",
@@ -51,56 +51,18 @@ def is_menu_text(raw: str | None) -> bool:
 
 
 def main_menu_reply(user_id: int | None = None) -> ReplyKeyboardMarkup:
-    """Doimiy pastki klaviatura — v139: faqat Exness va qulay tugmalar."""
+    """Doimiy pastki klaviatura — v30: vazifasi yaqin tugmalar yonma-yon.
+
+    Tartib menu_layout.py da. Admin qatorlari faqat admin uchun qo'shiladi.
+    """
+    from app.bot.menu_layout import rows_for
     from app.core.access import is_admin
-    admin = is_admin(user_id)
     kb = ReplyKeyboardBuilder()
-    kb.row(
-        KeyboardButton(text="🔥 Signallar"),
-        KeyboardButton(text="⚡ Broker (Exness)"),
-    )
-    kb.row(
-        KeyboardButton(text="📈 Statistika"),
-        KeyboardButton(text="🗓 Hisobotlar"),
-    )
-    kb.row(
-        KeyboardButton(text="🔎 Jonli kuzatuv"),
-    )
-    kb.row(
-        KeyboardButton(text="🤖 Avto-trade: yoqish/o'chirish"),
-        KeyboardButton(text="⚙️ Sozlamalar"),
-    )
-    if admin:
-        kb.row(
-            KeyboardButton(text="📡 Kanallar"),
-            KeyboardButton(text="📚 Strategiyalar"),
-        )
-        # v96: ACCESS boshqaruvi — tugma orqali (buyruq shart emas)
-        kb.row(KeyboardButton(text="🔐 Access (ro'yxat)"))
-        # v97: odamlar soni + hammaga xabar — tugmalarda
-        kb.row(
-            KeyboardButton(text="🤖 AI suhbat"),
-        )
-        # v108: LOT/PIP kalkulyatori — faqat admin ko'radi
-        # v116: 💲 Narx — bot ko'rayotgan jonli narx (aniqlik tekshiruvi)
-        kb.row(
-            KeyboardButton(text="🧮 Kalkulyator"),
-            KeyboardButton(text="💲 Narx"),
-        )
-        kb.row(
-            KeyboardButton(text="👥 Odamlar soni"),
-            KeyboardButton(text="📢 Hammaga xabar"),
-        )
-        # v121: ADMINLAR boshqaruvi (super-admin qo'shadi/o'chiradi)
-        kb.row(KeyboardButton(text="🛡 Adminlar"))
-    # v69: «☰ Menyu» tugmasi OLIB TASHLANDI. Klaviatura endi YASHIRINADIGAN:
+    for row in rows_for(is_admin(user_id)):
+        kb.row(*[KeyboardButton(text=t) for t in row])
+    # v69: «☰ Menyu» tugmasi OLIB TASHLANDI. Klaviatura yashirinadigan:
     # is_persistent=False — pastga surilsa yig'iladi, kerak bo'lganda xabar
     # ostidagi «☰ Menyuni qayta ochish» tugmasi bilan qaytariladi.
-    # v192: [ 📰 Yangiliklar ] tugmasi asosiy menyuga o'rnatildi.
-    kb.row(
-        KeyboardButton(text="📰 Yangiliklar"),
-        KeyboardButton(text="ℹ️ Ma'lumot"),
-    )
     return kb.as_markup(
         resize_keyboard=True,
         one_time_keyboard=False,
@@ -401,8 +363,7 @@ def main_menu() -> InlineKeyboardMarkup:
     kb.button(text="📈 Statistika", callback_data="menu:stats")
     kb.button(text="⚙️ Sozlamalar", callback_data="menu:settings")
     kb.button(text="🗓 Hisobotlar", callback_data="menu:reports")
-    kb.button(text="ℹ️ Ma'lumot", callback_data="menu:about")
-    kb.adjust(2, 2, 2)
+    kb.adjust(2, 2, 1)  # v30: «Ma'lumot» olib tashlandi
     return kb.as_markup()
 
 
@@ -578,16 +539,6 @@ def backtest_strategy_kb(symbol: str, tf: str, period: str) -> InlineKeyboardMar
         kb.button(text=label, callback_data=f"bt:run:{symbol}:{tf}:{period}:{key}")
     kb.button(text="🧬 Walk-Forward", callback_data=f"bt:wf:{symbol}:{tf}:{period}:ALL")
     kb.adjust(2, 2, 2, 2, 3)  # v114: Walk-Forward yakka emas
-    return kb.as_markup()
-
-
-def paper_menu() -> InlineKeyboardMarkup:
-    kb = InlineKeyboardBuilder()
-    kb.button(text="💵 Hisob", callback_data="paper:account")
-    kb.button(text="📂 Ochiq pozitsiyalar", callback_data="paper:open")
-    kb.button(text="📜 Tarix", callback_data="paper:history")
-    kb.button(text="⬅️ Menyu", callback_data="menu:main")
-    kb.adjust(2, 2)  # v114: Tarix + Menyu bir qatorda
     return kb.as_markup()
 
 

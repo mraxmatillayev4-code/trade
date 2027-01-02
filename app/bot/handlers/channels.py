@@ -45,7 +45,7 @@ _MENU_BTNS = _BTN_AKKAUNT | {
     "⬅️ Orqaga", "📡 Kanallar", "➕ Qo'shish", "➖ O'chirish", "🔎 Holat",
     "🔥 Signallar", "📊 Bozor", "📚 Strategiyalar", "📈 Statistika",
     "💼 Hisob (paper)", "🗓 Hisobotlar", "💰 Balansni o'rnatish",
-    "🤖 Avto-trade: yoqish/o'chirish", "⚙️ Sozlamalar", "ℹ️ Ma'lumot",
+    "⚙️ Sozlamalar", "ℹ️ Ma'lumot",
 }
 
 
@@ -201,7 +201,7 @@ async def on_admin_signal(message: Message) -> None:
         return  # v7: karta o'zi yetarli — qo'shimcha "yuborildi" xabari yo'q
     elif status == "closed":
         await message.reply(
-            "✅ Eski paper/signal yopildi (admin tugatdi).",
+            "✅ Eski signal yopildi (admin tugatdi).",
             parse_mode="HTML",
         )
     elif status == "dedup":
@@ -1476,7 +1476,6 @@ async def cmd_wipe(message: Message) -> None:
         "\U0001F9F9 <b>TOZALASH — bot hamma narsani unutadi</b>\n"
         "\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\u2501\n"
         "\u2022 barcha signallar (raqamlash \u21161 dan boshlanadi)\n"
-        "\u2022 paper (virtual) hisob va pozitsiyalar\n"
         "\u2022 strategiya + kanal statistikasi\n"
         "\n"
         "\u2705 Akkaunt ulanishi SAQLANADI — QR/kod kerak emas.\n"

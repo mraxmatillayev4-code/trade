@@ -76,7 +76,6 @@ class PortfolioRiskResult:
 async def get_open_positions(session, user_id: int | None = None) -> list[dict]:
     """Get all open positions from paper trading or live."""
     try:
-        from app.paper_trading.engine import PaperEngine
         from app.database import crud as db_crud
 
         if user_id:

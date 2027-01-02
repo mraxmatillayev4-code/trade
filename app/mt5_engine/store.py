@@ -102,6 +102,14 @@ class Store:
         with self.tx() as c:
             c.execute(f"UPDATE trades SET {sets} WHERE signal_id=?", (*f.values(), signal_id))
 
+    def closed_trades(self) -> list[dict]:
+        """Yopilgan savdolar (MT5 kvitansiyasi asosida) — statistika uchun."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM trades WHERE state='CLOSED' ORDER BY signal_id"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
     def open_trades(self) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(

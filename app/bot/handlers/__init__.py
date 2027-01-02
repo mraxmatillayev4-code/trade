@@ -9,7 +9,6 @@ from app.bot.handlers import (
     common,
     dbadmin,
     market,
-    paper,
     persist,
     reports,
     settings,
@@ -34,6 +33,5 @@ def get_main_router() -> Router:
     router.include_router(strategies.router)
     router.include_router(stats.router)
     router.include_router(backtest.router)
-    router.include_router(paper.router)
     router.include_router(reports.router)
     return router
